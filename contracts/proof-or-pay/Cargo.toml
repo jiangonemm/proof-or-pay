@@ -1,0 +1,16 @@
+[package]
+name = "proof-or-pay"
+version = "0.1.0"
+edition = "2021"
+description = "Proof or Pay: commitment stakes verified by a randomly drawn jury of humans and AI agents on Stellar"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = "30"
+sha2 = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+soroban-sdk = { version = "30", features = ["testutils"] }

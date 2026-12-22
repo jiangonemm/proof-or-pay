@@ -1,0 +1,1 @@
+{"dependencies":{"@stellar/stellar-sdk":"^17.5.0"},"name":"proof-or-pay-scripts","private":true,"scripts":{"ai-juror":"node ai-juror.mjs","deploy-demo":"node deploy-and-demo.mjs"},"type":"module"}

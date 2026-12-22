@@ -1,0 +1,86 @@
+{
+  "network": "testnet",
+  "txs": {
+    "uploadWasm": "45c0f976ecf0c943a8e507067196f60fae1c75fa7f29e547591efef80cf1a259",
+    "createContract": "c19aeab67e82ea2801d3a803aa2a11710a49d51f78ce9517ab55932ed6b98a47",
+    "initialize": "0249fc9792db0e79d364f78b718774ad741e7eea0e36301a5175cb1329638774",
+    "createChallenge": "c9f46066571ac5644629de07f7f6ae9cf6771a861c8ecea730ddfc72ccc5b541",
+    "submitProof": "b7a2caa764b44f13ba3e17126d8a97c3d34dfbafd449ce5c165f910b269bde0b",
+    "assignJury": "15955b236644397ebf0aff15377fbf2ef9eb45b85ad8f72834ff222212c11415",
+    "commits": [
+      "63da31ec2335d7d7f2f06905f1cbd77ef6bee82bee7846f3521c4c967e6585c6",
+      "2cae287c1ff09bd39ea943e0a4c95905d47006d92d39cb51003e7c421d28cf87",
+      "7f2cce1ca46de12fa5ea3db750976705e221674db9e582a0752aa8bab60d3336"
+    ],
+    "reveals": [
+      "343add4b3aafc38336eda8d24ec2be02189618e01f076d5372129be46a3cff4b",
+      "d4189a0d8d77aca2c42e2264d5f4b5b700ae5da92201e8a1a1ca3a3af4504411",
+      "0a189b58f273a168bad741174ebc11dfb5e6d3965725f1a23f1861cdc55b31cc"
+    ],
+    "settle": "e8373c9e4ec501caddeb05eda104a1de63d1093e1bb38e41dce6313def1a2bc1",
+    "createChallenge2": "c6dfdef27a81c5e7420199db21b3cf10c41270e442476862e87d19f9dfc08235",
+    "settleExpired": "4a484cbe5f60c905a7f1dcc086e163c9c251df1c24bb392219fb939a53b68217"
+  },
+  "contractId": "CCKP2UYGTERGPQDIMIF66ZFSRJXZM76CCWNKXIZTI4ELI3HZID5Z26DR",
+  "pool": [
+    {
+      "label": "AI juror SENTINEL-7",
+      "address": "GCMPNQDHMRBP3IO2NM3FNFRPZL6NOJS2EVXMQFSCYXAMX24BIAICOSR6",
+      "kind": 1,
+      "bondXlm": 80,
+      "tx": "9bef46b85a9f1b25f785c1ef95e1dd6aec956c54296c127abb3a5d1f06dd5b12"
+    },
+    {
+      "label": "human juror 1",
+      "address": "GCFD6PEEUUW5NRSHUYYIBYZGMPHPOVDVFNEYNHIVBPZVRF3IXRNFRRBT",
+      "kind": 0,
+      "bondXlm": 20,
+      "tx": "e771a6638c36c08a4860c9f9739456fdc39b26059d9823c9f72fa62230967a34"
+    },
+    {
+      "label": "human juror 2",
+      "address": "GAHGTGCBSQDJ4VI3YQWPSP2SXFWVBLEWKTL4JYJ6EPD7X26EEM6WJYMU",
+      "kind": 0,
+      "bondXlm": 20,
+      "tx": "30c1dd5fc0be92c6e71815d9c4cd41aed51ce192d47ba782bddd4d0abad0a31d"
+    },
+    {
+      "label": "human juror 3",
+      "address": "GAOXN4C6OIOUNPWNTX7QIMFZ5SP2E4UF4DAR2V3VPJXW3LTJHOUBOYNS",
+      "kind": 0,
+      "bondXlm": 20,
+      "tx": "005872084171449d8cfcd201fdbc356bf0880a03250dd4352d137941770183e2"
+    },
+    {
+      "label": "human juror 4",
+      "address": "GARJKL3JXBZWZ4SD3YLNU5O3VHDJ2UX6LEHCQZLYBLRGK4RG6II65M4I",
+      "kind": 0,
+      "bondXlm": 20,
+      "tx": "fdddaa053bdbb7b40844ff74d9dd51f65fdff17e5c4a8ae31a15922126b88912"
+    }
+  ],
+  "challenge1": {
+    "id": 1,
+    "goal": "Post an AI video every day for 7 days \u2014 day 1 proof",
+    "code": "3GAF",
+    "jury": [
+      "GCMPNQDHMRBP3IO2NM3FNFRPZL6NOJS2EVXMQFSCYXAMX24BIAICOSR6",
+      "GAHGTGCBSQDJ4VI3YQWPSP2SXFWVBLEWKTL4JYJ6EPD7X26EEM6WJYMU",
+      "GAOXN4C6OIOUNPWNTX7QIMFZ5SP2E4UF4DAR2V3VPJXW3LTJHOUBOYNS"
+    ],
+    "outcome": 1
+  },
+  "challenge2": {
+    "id": 2,
+    "outcome": "expired-paid"
+  },
+  "challenge3_aiJurorStandalone": {
+    "id": 3,
+    "create": "4e3a5e4c72566aff9d523104974b90d02a2c81bf2b7453b911950510fd958f43",
+    "submitProof": "11926ba07b5aed54d381b20dd8932a63fc92b8145c16e1e44d9f7bed8e91b618",
+    "assignJury": "f902ff443248ae41f45a222e4599c4ad6df0081089d387d9690fcb8e60892135",
+    "aiJurorCommit": "02232a299089229d3ff44733540a57c55a280c723cc6c74891857ac422c78702",
+    "aiJurorReveal": "bc94135d2c5f5c4c0986ea8cf38c268899d87f5718a145e68228756a67577791",
+    "settle": "3833c61bb135dd02673f867a38efd01ae91b87249354e852f965437fa912e415"
+  }
+}
