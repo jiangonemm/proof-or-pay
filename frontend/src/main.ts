@@ -94,6 +94,9 @@ const JUROR_SEEDS: { label: string; kind: 0 | 1; stakeXlm: number; avatar: strin
   { label: 'Priya', kind: 0, stakeXlm: 20, avatar: '👩🏾‍🔬', blurb: 'Data scientist. Trusts hashes, not vibes.' },
   { label: 'Diego', kind: 0, stakeXlm: 20, avatar: '🧔🏽', blurb: 'Gym coach. Counts every rep.' },
   { label: 'SENTINEL-7', kind: 1, stakeXlm: 50, avatar: '🤖', blurb: 'AI agent. Verifies code, hash & deadline. Bonded heavier — it never sleeps.' },
+  { label: 'Lena', kind: 0, stakeXlm: 20, avatar: '👩🏼‍🏫', blurb: 'Language teacher. Daily streaks are sacred.' },
+  { label: 'Omar', kind: 0, stakeXlm: 20, avatar: '🧑🏾‍🚀', blurb: 'Indie hacker. Ships or pays.' },
+  { label: 'Yuki', kind: 0, stakeXlm: 20, avatar: '👩🏻‍🍳', blurb: 'Chef. Proof must be fresh, like fish.' },
 ];
 
 function exampleChallenges(): Challenge[] {
@@ -250,7 +253,7 @@ async function startDemo(): Promise<void> {
       ];
       form.beneficiary = jurorAccounts()[3].publicKey; // Diego, as demo beneficiary
       save();
-      logTx({ label: 'Generated 1 challenger + 5 juror demo accounts (browser-local)', status: 'sim' });
+      logTx({ label: 'Generated 1 challenger + 8 juror demo accounts (browser-local)', status: 'sim' });
     }
 
     for (const acc of state.accounts) {
