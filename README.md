@@ -190,8 +190,10 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
   simulated voters (mostly pass when the proof carries the code, mostly
   fail when it doesn't) and are labelled as such in the UI.
 - **Fee reality check (measured, testnet).** An independent review
-  measured juror-side transaction costs of roughly **17.6–18.5 XLM per
-  juror** across the demo flow (Soroban resource fees on testnet), while
+  measured **challenger-side** transaction costs of roughly
+  **17.6–18.5 XLM** across the demo flow (Soroban resource fees on
+  testnet; juror-side costs measured separately at roughly 2.8–7.3 XLM
+  per juror), while
   verification fees in the demo are 2–6 XLM total — jurors would net
   lose at these parameters. Earlier "low fees make small fees viable"
   wording was wrong and has been removed. Production economics need

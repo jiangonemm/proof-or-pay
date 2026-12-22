@@ -194,7 +194,7 @@ Storage keys (`DataKey`): `Admin`, `Token`, `ChallengeCount` (instance);
 | Slash | 5% of bond (`SLASH_BPS = 500`), to majority pool | `settle` |
 | Reputation | majority +1, minority −2 (does **not** affect draw weight — weight is bond only) | `settle` |
 | Jury-fee deposit | Chosen by challenger at creation, `fee ≥ MIN_FEE` = 1 XLM; beneficiary posts a matching deposit on objection; loser's deposit pays jury, winner's refunds; no deposit is spent when undisputed | `create_challenge`, `object_to_proof` |
-| Accept / objection windows | Per challenge; frontend demo 3600s / 45s | `create_challenge` |
+| Accept / objection windows | Per challenge; frontend demo 86400s (24h) / 600s (10 min, demo-shortened; production hours) | `create_challenge` |
 | Minimum bond | 1 XLM per `register_verifier` call (including top-ups) | `MIN_BOND` |
 | Vote window | Per challenge (`vote_window_secs`); frontend demo 600s, scripts 3600s | `create_challenge` |
 | Appeal deposit | Chosen by appellant, `> 0`; refunded on ultimate win, pays jury on loss | `appeal` |
@@ -247,8 +247,9 @@ oversights we are unaware of:
    public pool of bonded strangers + agents, challenger/beneficiary
    excluded from draws) prevents. No organic pool exists yet.
 8. **Juror economics are not yet viable at demo parameters.** Measured
-   juror-side testnet transaction costs ≈ 17.6–18.5 XLM per juror across
-   the flow vs 2–6 XLM total verification fees in the demo: jurors net
+   challenger-side testnet transaction costs ≈ 17.6–18.5 XLM across
+   the flow (juror-side ≈ 2.8–7.3 XLM per juror) vs 2–6 XLM total
+   verification fees in the demo: jurors net
    lose today. The payout mechanism (loser's deposit + 5% slashes, split among
    majority jurors) is implemented; viable pricing needs higher
    deposits and/or cheaper invocations. Undisputed proofs — the normal

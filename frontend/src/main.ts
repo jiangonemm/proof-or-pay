@@ -120,6 +120,7 @@ interface Challenge {
   objectionDeadline?: number | null; // ms epoch; proof passes by default after this
   acceptDeadline?: number | null;
   invited?: boolean; // opened via a friend invite link on this device
+  photoHashOk?: boolean; // local photo re-hashed vs on-chain anchor (undefined = unchecked)
 }
 
 interface TxEntry {
@@ -203,8 +204,8 @@ let toastTimer: number | undefined;
 // Demo timing / contract minimums (kept in sync with the contract).
 const APPEAL_WINDOW_SECS = 60; // long enough for a judge to read the verdict and actually click Appeal; settle unlocks after
 const VOTE_WINDOW_SECS = 600;
-const ACCEPT_WINDOW_SECS = 3600; // friend has 1h to accept in the demo
-const OBJECTION_WINDOW_SECS = 45; // demo: friend objects within 45s or proof passes by default // jurors get 10 min to commit + reveal before settle unlocks
+const ACCEPT_WINDOW_SECS = 86400; // friend has 24h to accept (cross-device, real life)
+const OBJECTION_WINDOW_SECS = 600; // demo-shortened to 10 min so judges can watch it close; production would be hours
 const MIN_FEE_XLM = 1;
 const SETTLE_GRACE_MS = 6_000; // browser clock vs ledger timestamp skew (~3.6s seen in review): settle unlocks this long after the appeal deadline so clicking at 0:00 doesn't revert TooEarly (#18) // contract rejects verification fees below 1 XLM
 
@@ -234,6 +235,10 @@ const activeChallenge = (): Challenge | undefined =>
   state.challenges.find((c) => c.id === state.activeChallengeId) ??
   state.challenges.find((c) => !c.example);
 const deployed = (): boolean => isContractDeployed();
+// Terminal statuses only: 4 Settled, 5 ExpiredPaid, 7 Declined.
+// Status 6 (Active — proof due) is NOT terminal; `status >= 4` checks
+// once made the timeout Settle button a no-op (round-3 review P0-2).
+const isTerminal = (status: number): boolean => status === 4 || status === 5 || status === 7;
 
 /**
  * Random u64 pool id for this visitor's private jury pool. Avoids 0 and
@@ -580,6 +585,11 @@ async function refreshFromChain(ch: Challenge): Promise<void> {
     } else if (ch.status === 3 && !ch.appealDeadline) {
       ch.appealDeadline = Date.now() + (ch.appealWindowSecs ?? APPEAL_WINDOW_SECS) * 1000;
     }
+    // Re-hash the local photo against the on-chain anchor: a swapped
+    // photo in an invite link must show a warning, not pass silently.
+    if (ch.proofPhoto && ch.proofHash && !/^0+$/.test(ch.proofHash)) {
+      ch.photoHashOk = (await sha256Hex(ch.proofPhoto)) === ch.proofHash;
+    }
     save();
   } catch (e) {
     logTx({ label: `get_challenge(#${ch.id})`, status: 'err', detail: String(e) });
@@ -870,6 +880,9 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
     };
     state.challenges.unshift(ch);
     state.activeChallengeId = id;
+    form.proofCaption = ''; // never carry a previous challenge's code into the next proof
+    form.proofUri = '';
+    pendingPhoto = '';
     save();
     await refreshFromChain(ch); // on-chain: pick up the system-issued code
     markIdemSynced(res.idemKey);
@@ -914,9 +927,10 @@ async function submitProof(ch: Challenge): Promise<void> {
       label: `submit_proof(#${ch.id}, sha256=${proofHash.slice(0, 12)}…)`,
       checkOnChain: async () => {
         const raw = (await chain.getChallenge(me.publicKey, ch.id)) as Record<string, unknown>;
-        // Status 1 (proof in) or beyond means proof already anchored.
+        // Proof anchored only in 1/2/3/4/5 — never in 6 (active, no
+        // proof yet) or 7 (declined).
         const st = Number(raw.status);
-        return st === 1 || st >= 2 ? { done: true } : { done: false };
+        return [1, 2, 3, 4, 5].includes(st) ? { done: true } : { done: false };
       },
       send: (opts) => chain.submitProof(keypairOf(me), ch.id, proofHash, uri, ch.code, opts),
       simulate: () => undefined,
@@ -930,7 +944,7 @@ async function submitProof(ch: Challenge): Promise<void> {
     save();
     await refreshFromChain(ch); // recovered: chain's proof_uri/hash win
     markIdemSynced(res.idemKey);
-    toast(`Proof in — it passes by default. Your friend has ${ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS}s to object, or you get everything back.`);
+    toast(`Proof in — it passes by default. Your friend has ${fmtWindow(ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS)} to object, or you get everything back.`);
   } catch (e) {
     logTx({ label: 'submit_proof', status: 'err', detail: String(e) });
     toast(humanizeError(e, 'Submitting proof'), true);
@@ -953,7 +967,7 @@ async function acceptChallenge(ch: Challenge): Promise<void> {
       label: `accept_challenge(#${ch.id}) — friend agrees to watch`,
       checkOnChain: async () => {
         const raw = (await chain.getChallenge(friend.publicKey, ch.id)) as Record<string, unknown>;
-        return Number(raw.status) !== 0 ? { done: true } : { done: false };
+        return [6, 1, 2, 3, 4, 5].includes(Number(raw.status)) ? { done: true } : { done: false };
       },
       send: (opts) => chain.acceptChallenge(keypairOf(friend), ch.id, opts),
       simulate: () => undefined,
@@ -1012,7 +1026,7 @@ async function objectToProof(ch: Challenge): Promise<void> {
       checkOnChain: async () => {
         const raw = (await chain.getChallenge(friend.publicKey, ch.id)) as Record<string, unknown>;
         const jury = Array.isArray(raw.jury) ? raw.jury.map(String) : [];
-        return Number(raw.status) >= 2 && jury.length ? { done: true, value: jury } : { done: false };
+        return [2, 3, 4, 5].includes(Number(raw.status)) && jury.length ? { done: true, value: jury } : { done: false };
       },
       send: (opts) => chain.objectToProof(keypairOf(friend), ch.id, opts),
       simulate: () => shuffle(jurorAccounts().filter((j) => j.publicKey !== ch.beneficiary).map((j) => j.publicKey)).slice(0, 3),
@@ -1048,6 +1062,12 @@ function inviteLink(ch: Challenge): string {
     poolId: ch.poolId ?? state.poolId, goal: ch.goal,
     challengerLabel: ch.challengerLabel, proofPhoto: ch.proofPhoto ?? '',
     proofText: ch.proofText ?? '',
+    // Demo jury keys travel with the invite so an objection on the
+    // friend's device can actually run the (simulated) jury vote —
+    // otherwise the juror keys exist only in the challenger's browser
+    // and a cross-device objection dead-ends. Testnet demo keys only;
+    // production jurors hold their own keys in a public pool.
+    jurors: jurorAccounts().map((j) => ({ label: j.label, kind: j.kind, secret: j.secret, stakeXlm: j.stakeXlm })),
   };
   const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload))))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -1094,6 +1114,21 @@ async function importInvite(): Promise<boolean> {
       };
       state.challenges.unshift(ch);
     }
+    if (Array.isArray(p.jurors)) {
+      for (const j of p.jurors as Record<string, unknown>[]) {
+        try {
+          const jkp = Keypair.fromSecret(String(j.secret));
+          if (!accountByKey(jkp.publicKey())) {
+            state.accounts.push({
+              id: String(j.label ?? 'juror'), label: String(j.label ?? 'Juror'), role: 'juror',
+              kind: (Number(j.kind) === 1 ? 1 : 0) as 0 | 1,
+              publicKey: jkp.publicKey(), secret: jkp.secret(),
+              stakeXlm: Number(j.stakeXlm ?? 20), reputation: 0, funded: true, registered: true,
+            });
+          }
+        } catch { /* skip malformed juror entry */ }
+      }
+    }
     if (p.proofPhoto) ch.proofPhoto = String(p.proofPhoto);
     if (p.proofText) ch.proofText = String(p.proofText);
     state.activeChallengeId = ch.id;
@@ -1120,12 +1155,12 @@ async function fileToProofPhoto(file: File): Promise<string> {
       i.onerror = reject;
       i.src = url;
     });
-    const scale = Math.min(1, 640 / Math.max(img.width, img.height));
+    const scale = Math.min(1, 480 / Math.max(img.width, img.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.width * scale));
     canvas.height = Math.max(1, Math.round(img.height * scale));
     canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.65);
+    return canvas.toDataURL('image/jpeg', 0.55);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -1149,7 +1184,7 @@ function generateDemoPhoto(ch: Challenge): string {
   ctx.font = '26px sans-serif';
   ctx.fillText(new Date().toLocaleString(), 320, 384);
   ctx.fillText('demo proof card — code shown, hash anchored', 320, 424);
-  return canvas.toDataURL('image/jpeg', 0.65);
+  return canvas.toDataURL('image/jpeg', 0.55);
 }
 
 function shuffle<T>(arr: T[]): T[] {
@@ -1267,8 +1302,12 @@ function loserAccount(ch: Challenge): Account | undefined {
 
 async function settle(ch: Challenge): Promise<void> {
   if (busy) return;
-  const me = challengerAccount();
-  if (!me || ch.status >= 4) return;
+  // Contract settle() is permissionless — anyone may trigger the payout.
+  // Sign with whichever demo account this device holds, so the friend's
+  // device (no challenger account) can settle too (round-3 review P0-2).
+  const me = challengerAccount() ?? friendAccount() ?? state.accounts[0];
+  if (!me) { toast('No demo account in this browser to settle with — open the invite link or start the demo.', true); return; }
+  if (isTerminal(ch.status)) { toast('Already settled on-chain.'); return; }
   busy = 'settle';
   render();
   try {
@@ -1281,7 +1320,7 @@ async function settle(ch: Challenge): Promise<void> {
       label: `settle(#${ch.id})`,
       checkOnChain: async () => {
         const raw = (await chain.getChallenge(me.publicKey, ch.id)) as Record<string, unknown>;
-        return Number(raw.status) >= 4 ? { done: true } : { done: false };
+        return isTerminal(Number(raw.status)) ? { done: true } : { done: false };
       },
       send: (opts) => chain.settle(keypairOf(me), ch.id, opts),
       simulate: () => undefined,
@@ -1652,6 +1691,13 @@ function fmtCountdown(msLeft: number): string {
   return `${m}:${String(sec).padStart(2, '0')} left`;
 }
 
+function fmtWindow(secs: number): string {
+  if (secs >= 86400) return `${Math.round(secs / 3600)} hours`;
+  if (secs >= 3600) return `${Math.round(secs / 360) / 10} hours`;
+  if (secs >= 60) return `${Math.round(secs / 60)} minutes`;
+  return `${secs} seconds`;
+}
+
 function stepperHtml(ch: Challenge | undefined): string {
   const steps = ['Stake it', 'Friend accepts', 'Show proof', 'Objection?', 'Jury (if any)', 'Settle'];
   let current = 0;
@@ -1781,14 +1827,17 @@ function moneyFlowHtml(ch: Challenge): string {
 }
 
 function proofHtml(ch: Challenge): string {
-  if (!ch.proofHash) return '';
+  if (!ch.proofHash || /^0+$/.test(ch.proofHash)) return '';
   const photo = ch.proofPhoto
     ? `<img src="${ch.proofPhoto}" alt="Proof photo" style="max-width:100%;border:3px solid var(--ink);border-radius:12px;margin:8px 0" />`
     : `<p class="small muted">Proof photo lives in the challenger’s browser / invite link; the hash below is anchored on-chain.</p>`;
   return `<div class="proof-box"><h3>📸 The proof</h3>${photo}
     ${ch.proofText ? `<p class="sub">“${esc(ch.proofText)}”</p>` : ''}
     <p class="mono small">sha256 ${esc(ch.proofHash.slice(0, 32))}…<br/>
-    <span class="muted">anchored on-chain — swap the photo and the hash won’t match. Code ${esc(ch.code)} must show in it.</span></p></div>`;
+    <span class="muted">anchored on-chain. Code ${esc(ch.code)} must show in it.</span></p>
+    ${ch.photoHashOk === true ? '<p class="hint">✅ This photo re-hashes to the on-chain anchor — it is the submitted photo.</p>' : ''}
+    ${ch.photoHashOk === false ? '<p class="hint" style="color:#b00020;font-weight:700">⚠️ WARNING: this photo does NOT match the on-chain hash — it was swapped after submission. Do not trust it; object.</p>' : ''}
+    </div>`;
 }
 
 function inviteHtml(ch: Challenge): string {
@@ -1796,7 +1845,7 @@ function inviteHtml(ch: Challenge): string {
   if (!link || ch.invited) return '';
   return `<div class="invite-box" style="margin-top:14px">
     <p class="hint">🔗 <b>Invite your friend:</b> send this link — they open it on any device, no wallet, no signup,
-    and can accept / decline / object. Demo identity: the link carries a testnet demo key for the friend account;
+    and can accept / decline / object. Demo identity: the link carries testnet demo keys for the friend account and the demo jury;
     anyone holding the link can act as your friend, so send it only to them.</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
       <button class="btn small lime" data-action="copy-invite">📋 Copy invite link</button>
@@ -1835,6 +1884,14 @@ function activeChallengeHtml(): string {
         <button class="btn lime big" data-action="accept" ${busy || acceptExpired ? 'disabled' : ''}>${busy === 'accept' ? '<span class="spin">◌</span> Accepting…' : '🤝 Friend: I’ll watch — accept'}</button>
         <button class="btn big" data-action="decline" ${busy ? 'disabled' : ''}>🙅 Friend: decline (full refund)</button>
         ${acceptExpired ? `<button class="btn coral big" data-action="settle" ${busy ? 'disabled' : ''}>↩️ Settle — refund</button>` : ''}
+      </div>
+      <div class="hint" style="border:2px dashed var(--ink);border-radius:12px;padding:10px 12px;margin:10px 0">
+        <b>Terms the friend accepts:</b> stake ${ch.stakeXlm} XLM + ${ch.feeXlm} XLM jury-fee deposit are locked.
+        After proof is posted, the friend has <b>${fmtWindow(ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS)}</b> to object
+        (demo-shortened; production would be hours) — no objection means the proof passes by default and everything refunds.
+        Objecting posts a ${ch.feeXlm} XLM deposit and convenes 3 jurors from the challenger’s demo pool
+        (production: a public bonded pool); the loser pays the jury, the winner’s deposit refunds.
+        No proof by the deadline pays the stake to the friend automatically.
       </div>
       <p class="hint">Same device? Just click as your friend (demo). Real friend elsewhere? Send the invite link below.</p>
       ${inviteHtml(ch)}`;
@@ -1879,7 +1936,7 @@ function activeChallengeHtml(): string {
         ${objExpired
           ? `<button class="btn lime big" data-action="settle" ${busy ? 'disabled' : ''}>${busy === 'settle' ? '<span class="spin">◌</span> Settling…' : '🏁 Settle — get it all back'}</button>`
           : `<button class="btn coral big" data-action="object" ${busy ? 'disabled' : ''}>${busy === 'object' ? '<span class="spin">◌</span> Objecting…' : '🙋 Friend: I object — convene the jury'}</button>
-             <button class="btn big" disabled>😌 Friend: looks good (just wait ${ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS}s)</button>`}
+             <button class="btn big" disabled>😌 Friend: looks good (just wait ${fmtWindow(ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS)})</button>`}
       </div>
       ${inviteHtml(ch)}`;
   } else if (ch.status === 2) {
@@ -1950,7 +2007,7 @@ function activeChallengeHtml(): string {
           : settleWaiting
             ? 'Appeal window closed. Waiting a few seconds for the ledger clock to catch up, then settle unlocks.'
             : 'Appeal window closed. Settle to move the money.'}</p>`;
-  } else if (ch.status >= 4) {
+  } else if (isTerminal(ch.status)) {
     actionHtml = `
       ${ch.jury.length ? `<div class="jury-row">${ch.jury.map((k) => jurorCardHtml(ch, k)).join('')}</div>` : ''}
       ${moneyFlowHtml(ch)}
@@ -1970,14 +2027,14 @@ function activeChallengeHtml(): string {
     <div class="kv">
       <div class="cell"><div class="k">Commitment stake</div><div class="v">${ch.stakeXlm} XLM</div></div>
       <div class="cell"><div class="k">Jury-fee deposit</div><div class="v">${ch.feeXlm} XLM</div></div>
-      <div class="cell"><div class="k">Deadline</div><div class="v countdown ${expired ? 'urgent' : ''}" data-countdown="${ch.deadline}">${ch.status >= 4 ? 'done' : fmtCountdown(ch.deadline - now)}</div></div>
+      <div class="cell"><div class="k">Deadline</div><div class="v countdown ${expired ? 'urgent' : ''}" data-countdown="${ch.deadline}">${isTerminal(ch.status) ? 'done' : fmtCountdown(ch.deadline - now)}</div></div>
       <div class="cell"><div class="k">Friend watching (paid on fail)</div><div class="v" style="font-size:.95rem">${esc(ch.beneficiaryLabel)}</div></div>
       <div class="cell"><div class="k">Challenger</div><div class="v mono">${esc(shortAddr(ch.challenger))}</div></div>
       <div class="cell"><div class="k">Proof code</div><div class="v mono">${esc(ch.code)}</div></div>
       ${ch.status === 2 && ch.voteDeadline ? `<div class="cell"><div class="k">Vote deadline</div><div class="v countdown ${now > ch.voteDeadline ? 'urgent' : ''}" data-countdown="${ch.voteDeadline}">${fmtCountdown(ch.voteDeadline - now)}</div></div>` : ''}
       ${ch.status === 3 && ch.round === 1 && ch.appealDeadline ? `<div class="cell"><div class="k">Appeal window / settle unlocks</div><div class="v countdown" data-countdown="${ch.appealDeadline}">${fmtCountdown(ch.appealDeadline - now)}</div></div>` : ''}
     </div>
-    ${ch.status >= 2 && ch.proofHash ? proofHtml(ch) : ''}
+    ${[2, 3, 4, 5].includes(ch.status) && ch.proofHash && !/^0+$/.test(ch.proofHash) ? proofHtml(ch) : ''}
     ${actionHtml}
   </div>`;
 }
@@ -2128,7 +2185,7 @@ function challengesHtml(): string {
     <td><b>${ch.stakeXlm} XLM</b><br/><span class="small muted">fee ${ch.feeXlm}</span></td>
     <td><span class="status ${STATUS_CLASS[ch.status]}">${STATUS_LABEL[ch.status]}</span>
       ${ch.outcome ? `<br/><span class="small">${ch.outcome === 1 ? '✅ pass' : '❌ fail'}</span>` : ''}</td>
-    <td class="countdown" data-countdown="${ch.deadline}">${ch.status >= 4 ? '—' : fmtCountdown(ch.deadline - Date.now())}</td>
+    <td class="countdown" data-countdown="${ch.deadline}">${isTerminal(ch.status) ? '—' : fmtCountdown(ch.deadline - Date.now())}</td>
   </tr>`).join('');
 
   // Leaderboard: challengers by record, jurors by reputation.
@@ -2136,7 +2193,7 @@ function challengesHtml(): string {
   for (const ch of state.challenges) {
     const rec = byChallenger.get(ch.challengerLabel) ?? { label: ch.challengerLabel, pass: 0, fail: 0, staked: 0 };
     rec.staked += ch.stakeXlm;
-    if (ch.status >= 4) { if (ch.outcome === 1) rec.pass++; else rec.fail++; }
+    if (isTerminal(ch.status) && ch.status !== 7) { if (ch.outcome === 1) rec.pass++; else rec.fail++; }
     byChallenger.set(ch.challengerLabel, rec);
   }
   const board = [...byChallenger.values()].sort((a, b) => b.pass - a.pass || b.staked - a.staked);
@@ -2428,7 +2485,46 @@ window.setInterval(() => {
   }
 }, 1000);
 
+// Chain sync (round-3 review P0-3): the friend may accept / object /
+// settle from another device. Read chain state on load and poll every
+// 5s while any challenge is non-terminal, so this page never sits on a
+// stale "waiting for your friend" after they already accepted.
+let syncing = false;
+async function syncChallengesFromChain(): Promise<void> {
+  if (syncing || busy || !deployed() || !state.accounts.length) return;
+  const open = state.challenges.filter((c) => !c.example && !isTerminal(c.status));
+  if (!open.length) return;
+  syncing = true;
+  try {
+    let changed = false;
+    for (const ch of open) {
+      const before = `${ch.status}:${ch.outcome}:${ch.round}:${ch.jury.join(',')}:${ch.deadline}`;
+      await refreshFromChain(ch);
+      const after = `${ch.status}:${ch.outcome}:${ch.round}:${ch.jury.join(',')}:${ch.deadline}`;
+      if (before !== after) {
+        changed = true;
+        if (ch.status === 6) toast(`🤝 Your friend accepted challenge #${ch.id} — the clock is running. Proof code ${ch.code}.`);
+        else if (ch.status === 2) toast(`🙋 Your friend objected on #${ch.id} — jury convened.`);
+        else if (isTerminal(ch.status)) toast(`🏁 Challenge #${ch.id} settled on-chain: ${STATUS_LABEL[ch.status]}.`);
+      }
+    }
+    if (changed) render();
+  } finally {
+    syncing = false;
+  }
+}
+window.setInterval(() => { void syncChallengesFromChain(); }, 5000);
+
 // Restore beneficiary pre-fill for returning demo users.
 if (!form.beneficiary) form.beneficiary = friendAccount()?.publicKey ?? jurorAccounts()[3]?.publicKey ?? '';
 render();
-void importInvite().then((imported) => { if (imported) render(); });
+void importInvite().then(async (imported) => {
+  if (imported) {
+    render();
+    // Friend landed via invite: jump straight to the challenge card
+    // instead of leaving them at the top of the hero on mobile.
+    document.getElementById('arena')?.scrollIntoView({ behavior: 'smooth' });
+  }
+  await syncChallengesFromChain();
+  render();
+});
