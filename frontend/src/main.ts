@@ -114,6 +114,7 @@ interface Challenge {
   voteDeadline?: number | null; // ms epoch; settle unlocks after this even if not all revealed
   appealWindowSecs?: number;
   appealDeadline?: number | null; // ms epoch; loser may appeal until then, settle unlocks after
+  appealFeeXlm?: number; // fee paid by appellant into round-2 reward pool
 }
 
 interface TxEntry {
@@ -196,7 +197,8 @@ let toastTimer: number | undefined;
 // Demo timing / contract minimums (kept in sync with the contract).
 const APPEAL_WINDOW_SECS = 60; // long enough for a judge to read the verdict and actually click Appeal; settle unlocks after
 const VOTE_WINDOW_SECS = 600; // jurors get 10 min to commit + reveal before settle unlocks
-const MIN_FEE_XLM = 1; // contract rejects verification fees below 1 XLM
+const MIN_FEE_XLM = 1;
+const SETTLE_GRACE_MS = 6_000; // browser clock vs ledger timestamp skew (~3.6s seen in review): settle unlocks this long after the appeal deadline so clicking at 0:00 doesn't revert TooEarly (#18) // contract rejects verification fees below 1 XLM
 
 const form = {
   goal: 'Post today’s AI video before 9pm — one proof, today',
@@ -554,6 +556,7 @@ async function refreshFromChain(ch: Challenge): Promise<void> {
     if (raw.pool_id !== undefined && raw.pool_id !== null) ch.poolId = String(raw.pool_id);
     if (raw.vote_window_secs) ch.voteWindowSecs = num(raw.vote_window_secs, ch.voteWindowSecs ?? VOTE_WINDOW_SECS);
     if (raw.vote_deadline) ch.voteDeadline = num(raw.vote_deadline, 0) * 1000;
+    if (raw.appeal_fee) ch.appealFeeXlm = Number(stroopsToXlm(raw.appeal_fee as bigint));
     if (raw.appeal_window_secs) ch.appealWindowSecs = num(raw.appeal_window_secs, ch.appealWindowSecs ?? APPEAL_WINDOW_SECS);
     if (raw.decided_at && num(raw.decided_at, 0) > 0) {
       // Chain truth: appeal deadline = decided_at + appeal_window_secs,
@@ -1072,7 +1075,10 @@ async function settle(ch: Challenge): Promise<void> {
   busy = 'settle';
   render();
   try {
-    const res = await runIdempotentTx({
+    let res;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await runIdempotentTx({
       op: 'settle', target: `challenge:${ch.id}:round:${ch.round}`,
       fingerprint: `challenge=${ch.id}`,
       label: `settle(#${ch.id})`,
@@ -1082,7 +1088,22 @@ async function settle(ch: Challenge): Promise<void> {
       },
       send: (opts) => chain.settle(keypairOf(me), ch.id, opts),
       simulate: () => undefined,
-    });
+        });
+        break;
+      } catch (e) {
+        // TooEarly (#18): browser clock reached the deadline a few seconds
+        // before the ledger clock. Nothing was charged (simulation revert);
+        // wait and retry instead of surfacing a raw error at 0:00.
+        if (simErrorIs(e, 18, 'TooEarly') && attempt < 6) {
+          logTx({ label: 'settle', status: 'pend', detail: 'ledger clock has not reached the deadline yet — waiting for chain confirmation, auto-retrying (nothing charged)' });
+          toast('⏳ Waiting for the chain clock to catch up — auto-retrying settle…');
+          render();
+          await sleep(5000);
+          continue;
+        }
+        throw e;
+      }
+    }
     if (ch.status === 0 && Date.now() > ch.deadline) {
       ch.status = 5; // ExpiredPaid — no proof, stake goes to beneficiary
       ch.outcome = 2;
@@ -1135,6 +1156,7 @@ async function appeal(ch: Challenge): Promise<void> {
       : 'Only the losing side can appeal this verdict.', true);
     return;
   }
+  if (ch.round >= 2) { toast('Appeal round already decided — this verdict is final. Settle instead.', true); return; }
   if (ch.appealDeadline && Date.now() > ch.appealDeadline) {
     toast('The appeal window has closed — settle instead.', true);
     return;
@@ -1159,6 +1181,7 @@ async function appeal(ch: Challenge): Promise<void> {
       simulate: () => undefined,
     });
     ch.round += 1;
+    ch.appealFeeXlm = ch.feeXlm;
     ch.votes = {};
     ch.outcome = 0;
     ch.jury = shuffle(jurorAccounts().filter((j) => j.publicKey !== ch.beneficiary).map((j) => j.publicKey)).slice(0, 7);
@@ -1201,13 +1224,18 @@ async function autoCommit(ch: Challenge): Promise<void> {
           status: 'sim', detail: `verdict leaning ${vote ? 'PASS' : 'FAIL'} (still blind until reveal)`,
         });
       } else {
-        vote = Math.random() < 0.72; // demo humans are mostly kind
+        // SIMULATED demo juror (not a real person): mostly kind when the
+        // proof carries the code, mostly FAIL when it doesn't — a fake
+        // proof without the code must not sail through.
+        const codeInText = (ch.proofText ?? '').toUpperCase().includes(ch.code.toUpperCase());
+        const hashOk = ch.proofUri ? (await sha256Hex(ch.proofUri)) === ch.proofHash : false;
+        vote = codeInText && hashOk ? Math.random() < 0.72 : Math.random() < 0.2;
       }
       await commitVote(ch, key, vote);
       render();
       await sleep(250);
     }
-    toast('All jurors committed — blind. Time to reveal.');
+    toast('All jurors committed — blind. (Demo humans are simulated; SENTINEL-7 is rule-based.) Time to reveal.');
   } catch (e) {
     logTx({ label: 'autopilot commit', status: 'err', detail: String(e) });
     toast(humanizeError(e, 'Autopilot commit'), true);
@@ -1470,14 +1498,51 @@ function jurorCardHtml(ch: Challenge, key: string): string {
 }
 
 function moneyFlowHtml(ch: Challenge): string {
-  const majority = ch.jury.filter((k) => {
+  // Mirror the contract's settle_decided math exactly: reward pool =
+  // verification fee + 5% slashes (minority + non-revealing jurors)
+  // + appeal fee in round 2, split equally among majority jurors
+  // (division remainder to the first majority juror).
+  const majorityKeys = ch.jury.filter((k) => {
     const rec = ch.votes[k];
     return rec?.revealed && ((rec.vote && ch.outcome === 1) || (!rec.vote && ch.outcome === 2));
-  }).length;
-  const perJuror = majority ? (ch.feeXlm / majority).toFixed(2) : '0';
-  const feeNode = majority
-    ? `<div class="node"><div class="who">Verification fee — majority jurors only (${majority})</div><div class="amt">${perJuror} each</div></div>`
-    : `<div class="node"><div class="who">Verification fee</div><div class="amt">${ch.feeXlm} XLM</div></div>`;
+  });
+  const revealedCount = ch.jury.filter((k) => ch.votes[k]?.revealed).length;
+  const slashTotal = ch.jury
+    .filter((k) => !majorityKeys.includes(k))
+    .reduce((sum, k) => sum + (accountByKey(k)?.stakeXlm ?? 0) * 0.05, 0);
+  const appealFee = ch.round >= 2 ? (ch.appealFeeXlm ?? ch.feeXlm) : 0;
+  const rewardPool = ch.feeXlm + slashTotal + appealFee;
+  const fmt = (n: number) => (Math.round(n * 100) / 100).toString();
+  const perJuror = majorityKeys.length ? rewardPool / majorityKeys.length : 0;
+  const breakdown = [
+    `${fmt(ch.feeXlm)} fee`,
+    slashTotal ? `${fmt(slashTotal)} slashed bonds` : '',
+    appealFee ? `${fmt(appealFee)} appeal fee` : '',
+  ].filter(Boolean).join(' + ');
+  const feeNode = majorityKeys.length
+    ? `<div class="node"><div class="who">Juror reward pool (${breakdown}) — majority jurors only (${majorityKeys.length})</div><div class="amt">${fmt(perJuror)} XLM each</div></div>`
+    : '';
+  if (ch.status === 5) {
+    return `<div class="verdict fail">⏰ No proof — paid out</div>
+      <div class="flow">
+        <div class="node"><div class="who">Contract escrow</div><div class="amt">${ch.stakeXlm} XLM</div></div>
+        <div class="arrow">→</div>
+        <div class="node" style="background:#ffb3a3"><div class="who">Paid to ${esc(ch.beneficiaryLabel)}</div><div class="amt">+${ch.stakeXlm} XLM</div></div>
+        <div class="node"><div class="who">Verification fee refunded to challenger</div><div class="amt">+${fmt(ch.feeXlm)} XLM</div></div>
+      </div>
+      <p class="small muted">No proof before the deadline — the stake pays out automatically and the ${fmt(ch.feeXlm)} XLM verification fee is refunded to the challenger (no jury was drawn, so nobody earned it).</p>`;
+  }
+  if (revealedCount === 0 && ch.jury.length) {
+    const refund = ch.stakeXlm + ch.feeXlm + slashTotal;
+    return `<div class="verdict pass">↩️ No votes revealed — refunded</div>
+      <div class="flow">
+        <div class="node"><div class="who">Contract escrow</div><div class="amt">${ch.stakeXlm} XLM</div></div>
+        <div class="arrow">→</div>
+        <div class="node" style="background:var(--lime)"><div class="who">Back to ${esc(ch.challengerLabel)} (stake + fee + jury slashes)</div><div class="amt">+${fmt(refund)} XLM</div></div>
+        ${appealFee ? `<div class="node"><div class="who">Appeal fee back to appellant</div><div class="amt">+${fmt(appealFee)} XLM</div></div>` : ''}
+      </div>
+      <p class="small muted">Nobody judged the proof, so the challenger is made whole and the whole jury is slashed 5%.</p>`;
+  }
   if (ch.outcome === 1) {
     return `<div class="verdict pass">✅ Proof accepted</div>
       <div class="flow">
@@ -1486,7 +1551,7 @@ function moneyFlowHtml(ch: Challenge): string {
         <div class="node" style="background:var(--lime)"><div class="who">Back to ${esc(ch.challengerLabel)}</div><div class="amt">+${ch.stakeXlm} XLM</div></div>
         ${feeNode}
       </div>
-      <p class="small muted">Goal proven, stake returned. The ${ch.feeXlm} XLM verification fee is split only among the jurors who voted with the majority — minority jurors get none of it.</p>`;
+      <p class="small muted">Goal proven, stake returned. Majority jurors split the reward pool (${breakdown}); minority and non-revealing jurors are slashed 5% of bond and get none of it.</p>`;
   }
   return `<div class="verdict fail">❌ Proof or pay — pay</div>
     <div class="flow">
@@ -1495,7 +1560,7 @@ function moneyFlowHtml(ch: Challenge): string {
       <div class="node" style="background:#ffb3a3"><div class="who">Paid to ${esc(ch.beneficiaryLabel)}</div><div class="amt">+${ch.stakeXlm} XLM</div></div>
       ${feeNode}
     </div>
-    <p class="small muted">${ch.status === 5 ? 'No proof before the deadline — the stake pays out automatically.' : 'The jury was not convinced.'} That sting is the whole point: next time, show up.</p>`;
+    <p class="small muted">The jury was not convinced. Majority jurors split the reward pool (${breakdown}); minority and non-revealing jurors are slashed 5% of bond. That sting is the whole point: next time, show up.</p>`;
 }
 
 function activeChallengeHtml(): string {
@@ -1584,12 +1649,16 @@ function activeChallengeHtml(): string {
         <p class="sub">Jurors are voting blind — commit first, reveal after all ${jurySize} are in. Flip to <b>Juror view</b> (top right) to vote as any drawn juror.</p>
         <button class="btn" data-action="role-juror">⚖️ Switch to Juror view</button>`}
       ${voteExpired ? '' : `<div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
-        ${committed < jurySize ? `<button class="btn small" data-action="auto-commit" ${busy ? 'disabled' : ''}>🤖 Demo autopilot: commit remaining jurors</button>` : ''}
+        ${committed < jurySize ? `<button class="btn small" data-action="auto-commit" ${busy ? 'disabled' : ''}>🤖 Demo autopilot: commit remaining jurors (simulated humans + rule-based AI)</button>` : ''}
         ${allCommitted && revealed < jurySize ? `<button class="btn small lime" data-action="auto-reveal" ${busy ? 'disabled' : ''}>🔓 Reveal all (demo)</button>` : ''}
       </div>`}
       <p class="hint">Committed ${committed}/${jurySize} · Revealed ${revealed}/${jurySize} · ${majorityNeeded} of ${jurySize} decides.</p>`;
   } else if (ch.status === 3) {
-    const appealOpen = Boolean(ch.appealDeadline && now <= ch.appealDeadline);
+    // Only round 1 can be appealed (contract reverts AlreadyAppealed #17
+    // in round 2) and round-2 settle is immediate — no second window.
+    const appealOpen = Boolean(ch.round === 1 && ch.appealDeadline && now <= ch.appealDeadline);
+    const settleGraceUntil = ch.round === 1 && ch.appealDeadline ? ch.appealDeadline + SETTLE_GRACE_MS : 0;
+    const settleWaiting = Boolean(settleGraceUntil && now > (ch.appealDeadline ?? 0) && now <= settleGraceUntil);
     const appellant = loserAccount(ch);
     const loserName = ch.outcome === 1 ? ch.beneficiaryLabel : 'You (the challenger)';
     actionHtml = `
@@ -1599,14 +1668,18 @@ function activeChallengeHtml(): string {
       ${appealOpen && ch.appealDeadline ? `<p class="hint">📣 Appeal window: <span class="countdown" data-countdown="${ch.appealDeadline}">${fmtCountdown(ch.appealDeadline - now)}</span>
         — only the losing side (${esc(loserName)}) may appeal. Settle unlocks when the window closes.</p>` : ''}
       <div style="display:flex;gap:12px;flex-wrap:wrap">
-        <button class="btn ${ch.outcome === 1 ? 'lime' : 'coral'} big" data-action="settle" ${busy || appealOpen ? 'disabled' : ''}>${busy === 'settle' ? '<span class="spin">◌</span> Settling…' : appealOpen ? '🏁 Settle (after appeal window)' : '🏁 Settle'}</button>
+        <button class="btn ${ch.outcome === 1 ? 'lime' : 'coral'} big" data-action="settle" ${busy || appealOpen || settleWaiting ? 'disabled' : ''}>${busy === 'settle' ? '<span class="spin">◌</span> Settling…' : appealOpen ? '🏁 Settle (after appeal window)' : settleWaiting ? '⏳ Waiting for chain clock…' : '🏁 Settle'}</button>
         ${appealOpen && appellant ? `<button class="btn" data-action="appeal" ${busy ? 'disabled' : ''}>📣 Appeal as ${esc(appellant.label)} (${ch.feeXlm} XLM bond, fresh jury)</button>` : ''}
       </div>
       <p class="hint">${appealOpen
         ? appellant
           ? `Think the jury got it wrong? ${esc(appellant.label)} — the losing side — can appeal: it posts a bond and draws a brand-new jury for round ${ch.round + 1}.`
           : `Only the losing side (${esc(loserName)}) can appeal, and that account isn't part of this demo — so no appeal button here. Settle unlocks when the window closes.`
-        : 'Appeal window closed. Settle to move the money.'}</p>`;
+        : ch.round >= 2
+          ? 'Appeal round decided — this verdict is final, no further appeal. Settle to move the money.'
+          : settleWaiting
+            ? 'Appeal window closed. Waiting a few seconds for the ledger clock to catch up, then settle unlocks.'
+            : 'Appeal window closed. Settle to move the money.'}</p>`;
   } else if (ch.status >= 4) {
     actionHtml = `
       ${ch.jury.length ? `<div class="jury-row">${ch.jury.map((k) => jurorCardHtml(ch, k)).join('')}</div>` : ''}
@@ -1632,7 +1705,7 @@ function activeChallengeHtml(): string {
       <div class="cell"><div class="k">Challenger</div><div class="v mono">${esc(shortAddr(ch.challenger))}</div></div>
       <div class="cell"><div class="k">Proof code</div><div class="v mono">${esc(ch.code)}</div></div>
       ${ch.status === 2 && ch.voteDeadline ? `<div class="cell"><div class="k">Vote deadline</div><div class="v countdown ${now > ch.voteDeadline ? 'urgent' : ''}" data-countdown="${ch.voteDeadline}">${fmtCountdown(ch.voteDeadline - now)}</div></div>` : ''}
-      ${ch.status === 3 && ch.appealDeadline ? `<div class="cell"><div class="k">Appeal window / settle unlocks</div><div class="v countdown" data-countdown="${ch.appealDeadline}">${fmtCountdown(ch.appealDeadline - now)}</div></div>` : ''}
+      ${ch.status === 3 && ch.round === 1 && ch.appealDeadline ? `<div class="cell"><div class="k">Appeal window / settle unlocks</div><div class="v countdown" data-countdown="${ch.appealDeadline}">${fmtCountdown(ch.appealDeadline - now)}</div></div>` : ''}
     </div>
     ${ch.proofUri && ch.status >= 2 ? `<p class="small" style="margin-bottom:8px">📸 Proof: <a href="${esc(ch.proofUri)}" target="_blank" rel="noopener">${esc(ch.proofUri)}</a>
       <span class="mono muted">· sha256 ${esc(ch.proofHash.slice(0, 16))}…</span></p>` : ''}
@@ -1769,7 +1842,8 @@ function poolHtml(): string {
       </div>`;
     }).join('');
   return `<h2 class="section-title" id="pool">⚖️ The jury pool</h2>
-    <p class="section-sub">Your private pool of <b>8 jurors</b>: 7 humans bonding <b>20 XLM</b> each and 1 rule-based AI agent bonding <b>50 XLM</b> —
+    <p class="section-sub">Demo pool (private per visitor, so judges never wait on strangers): <b>8 jurors</b> — 7 simulated humans bonding <b>20 XLM</b> each and 1 rule-based AI agent bonding <b>50 XLM</b>.
+    Production is one <b>public pool</b> of bonded strangers + AI agents; a pool you control could judge your own proof, and the public pool is what prevents that —
     different bonds, same blind commit–reveal vote. The verification fee is split <b>only among jurors who vote with the majority</b>.
     Reputation starts at 0: <b>+1</b> for siding with the majority, <b>−2</b> against it.
     Each challenge draws 3 of the 8 at random on-chain; 2 of 3 decides. SENTINEL-7 has no eyes — it checks that the proof code
@@ -1825,7 +1899,7 @@ function howHtml(): string {
   const steps: [string, string, string][] = [
     ['1', 'Stake it 🔥', 'Lock a commitment stake in the Soroban contract on one verifiable promise — one challenge, one proof, one verdict — and name a beneficiary. Choose someone you really don’t want to pay. A 7-day streak means staking each day; no single proof can verify a whole week.'],
     ['2', 'Prove it 📸', 'The contract issues a fresh proof code. Show it inside your video / photo / post, submit the link — its sha256 hash is anchored on-chain.'],
-    ['3', 'Face the jury 🎲', '3 jurors are drawn at random from your private pool of 8 (7 humans bonding 20 XLM, 1 AI agent bonding 50 XLM), all reputation-scored from 0.'],
+    ['3', 'Face the jury 🎲', '3 jurors are drawn at random from the pool. This demo seeds a private pool per visitor (8 simulated/rule-based jurors) so judges never wait on strangers; production is one public pool of bonded strangers and AI agents — a private pool you control could judge yourself, which is exactly what the public pool prevents.'],
     ['4', 'Blind vote 🔒', 'Commit–reveal: jurors first post sha256(vote ‖ salt ‖ their address ‖ challenge id), then reveal. No copying, no herding, no replaying someone else’s commit.'],
     ['5', 'Settle 🏁', '2 of 3 pass → stake back to you; the fee goes only to majority jurors. Fail or no-show → beneficiary gets paid. The losing side gets a short appeal window, then anyone can settle.'],
   ];

@@ -220,19 +220,31 @@ oversights we are unaware of:
    (challenger and beneficiary) are excluded from every draw, but round-1
    jurors may be re-drawn on appeal. Excluding prior jurors is a mainnet
    refinement.
-7. **Cold start is seeded.** On-chain pool = 4 humans + 1 AI agent created
-   by the demo flow; frontend demo seeds 8 jurors. No organic pool exists yet.
-8. **Parameter validation is basic.** Enforced: `fee ≥ 1 XLM`,
+7. **Cold start is seeded; demo pool is private, production pool is
+   public.** On-chain pool = 4 humans + 1 AI agent created by the demo
+   flow; the frontend seeds a per-visitor private pool (7 simulated
+   humans + 1 rule-based AI agent, labelled in the UI) so judges never
+   wait on strangers. A private pool's owner could judge their own proof
+   with alt accounts — that is precisely what the production design (one
+   public pool of bonded strangers + agents, challenger/beneficiary
+   excluded from draws) prevents. No organic pool exists yet.
+8. **Juror economics are not yet viable at demo parameters.** Measured
+   juror-side testnet transaction costs ≈ 17.6–18.5 XLM per juror across
+   the flow vs 2–6 XLM total verification fees in the demo: jurors net
+   lose today. The payout mechanism (fee + 5% slashes + appeal fee,
+   split among majority jurors) is implemented; viable pricing needs
+   higher fees and/or cheaper invocations.
+9. **Parameter validation is basic.** Enforced: `fee ≥ 1 XLM`,
    bond `≥ 1 XLM` per registration, `beneficiary ≠ challenger`,
    `kind ≤ 1`, `vote_window_secs > 0`. Not enforced: appeal window can be 0
    (appeal effectively impossible, settle immediate), goal text is free-form,
    pool_id is permissionless (anyone can create/join any pool — isolation is
    by convention of choosing an unguessable id, as the demo does). Sybil
    resistance = bond cost + stake weighting only.
-9. **Testnet only, test XLM.** No real funds, no KYC, demo keys generated
+10. **Testnet only, test XLM.** No real funds, no KYC, demo keys generated
    locally/in-browser and Friendbot-funded; `.env` secrets are gitignored
    and never committed.
-10. **No admin powers.** `admin` is stored at initialize and never checked;
+11. **No admin powers.** `admin` is stored at initialize and never checked;
     there is no pause/upgrade/withdraw path. (Also a limitation: no way to
     rescue bonded funds, cf. #3.)
 

@@ -231,3 +231,13 @@ footer a{color:var(--lime)}
 .replay-dot.done{background:var(--lime)}
 .replay-dot.now{background:var(--coral);transform:scale(1.25)}
 @media(max-width:640px){.replay-stage{grid-template-columns:1fr}.replay-icon{font-size:3.4rem;padding:14px 0}}
+
+/* mobile header: compact, no quarter-screen top bar */
+@media(max-width:640px){
+  header{gap:8px;padding:8px 12px}
+  .logo{font-size:1.05rem}
+  .badge{font-size:.58rem;padding:2px 6px}
+  .badge.testnet{display:none}
+  .role-switch button{padding:6px 10px;font-size:.7rem}
+  header .btn.small{padding:7px 10px;font-size:.72rem}
+}

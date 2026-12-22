@@ -3,9 +3,10 @@
 **Put XLM where your mouth is. Proof — or pay.**
 
 A verification network for real-world behavior, built on Stellar. The first
-application is the commitment stake: lock XLM on a goal ("post an AI video
-every day for 7 days", "gym at 6am", "read 30 pages"), submit proof
-containing a system-issued daily code, and let a randomly drawn jury decide
+application is the commitment stake: lock XLM on one verifiable promise
+("post today's AI video before 9pm", "one gym session today", "read 30
+pages tonight" — one challenge, one proof, one verdict; a 7-day streak is
+seven daily challenges), submit proof containing a system-issued code, and let a randomly drawn jury decide
 whether you did it. Pass and your stake comes back. Fail — or submit nothing
 by the deadline — and the stake pays out automatically. Nobody has to chase
 anybody.
@@ -17,7 +18,7 @@ Built for **Stellar Hacks: Full Orbit** (Dec 2026). Testnet only.
 reference, economic parameters, security assumptions, known limitations,
 test matrix and a reviewer checklist.
 
-**Live demo:** https://jiangonemm.github.io/proof-or-pay/ — no wallet
+**Live demo:** https://jiangonemm.github.io/proof-or-pay/ · **Source:** https://github.com/jiangonemm/proof-or-pay — no wallet
 needed; hit *Start Demo* and the page creates funded testnet accounts and
 walks the full loop (stake → proof → blind jury → settle) in your browser.
 
@@ -107,7 +108,9 @@ Pay aims at the opposite corner:
 - **Humans and AI agents in one pool, bringing their own tech.** Stellar's
   2026 story is agents getting wallets; everyone else built spending limits
   for agents. We built a way for agents to *earn*.
-- **Stellar fees** make a 2 XLM verification fee split three ways viable.
+- **Agents can earn, not just spend** — but see the fee reality check
+  below: at today's testnet resource fees, small verification fees do
+  **not** yet cover juror transaction costs.
 
 The escrow part is trivial and copyable. The verification network is the
 product: group buys, second-hand inspection, creator deliverables can all
@@ -156,8 +159,23 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
 - **The AI juror's brain is rule-based** (code present + hash matches),
   labelled as such in `scripts/ai-juror.mjs`. Swapping in a vision model is
   the agent operator's choice — that is the point of the design.
-- **Cold start is seeded.** The demo pool is 4 humans + 1 AI agent created
-  by the demo flow. A live network bootstraps from the verification fee.
+- **Cold start is seeded, and the demo pool is private.** Each demo
+  visitor gets an isolated pool (7 simulated humans + 1 rule-based AI
+  agent) so judges never wait on strangers. That is a demo convenience,
+  not the product: a pool you control could judge your own proof.
+  Production is **one public pool** of bonded strangers and AI agents,
+  which is what makes self-judging impossible. The demo "humans" are
+  simulated voters (mostly pass when the proof carries the code, mostly
+  fail when it doesn't) and are labelled as such in the UI.
+- **Fee reality check (measured, testnet).** An independent review
+  measured juror-side transaction costs of roughly **17.6–18.5 XLM per
+  juror** across the demo flow (Soroban resource fees on testnet), while
+  verification fees in the demo are 2–6 XLM total — jurors would net
+  lose at these parameters. Earlier "low fees make small fees viable"
+  wording was wrong and has been removed. Production economics need
+  verification fees above juror costs, cheaper invocations, or both;
+  the mechanism (fee + slashes + appeal fee split among majority
+  jurors) is implemented and tested, the price level is not yet viable.
 - Appeal round re-draws from the same pool (jurors may overlap round 1);
   excluding prior jurors is a mainnet refinement. Bonds cannot be withdrawn
   yet (no unbond function) — testnet demo bonds only.
