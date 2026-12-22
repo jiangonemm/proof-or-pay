@@ -12,6 +12,11 @@ anybody.
 
 Built for **Stellar Hacks: Full Orbit** (Dec 2026). Testnet only.
 
+**Reviewing the implementation?** See
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — mechanism, contract
+reference, economic parameters, security assumptions, known limitations,
+test matrix and a reviewer checklist.
+
 **Live demo:** https://jiangonemm.github.io/proof-or-pay/ — no wallet
 needed; hit *Start Demo* and the page creates funded testnet accounts and
 walks the full loop (stake → proof → blind jury → settle) in your browser.
