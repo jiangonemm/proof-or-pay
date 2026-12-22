@@ -1,6 +1,6 @@
 import './style.css';
 import { Keypair } from '@stellar/stellar-sdk';
-import { CONTRACT_ID, isContractDeployed } from './config';
+import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
 import {
   InvokeError,
   accountExists,
@@ -194,7 +194,7 @@ let pendingVote: boolean | null = null;
 let toastTimer: number | undefined;
 
 // Demo timing / contract minimums (kept in sync with the contract).
-const APPEAL_WINDOW_SECS = 10; // short so judges can settle soon after a verdict
+const APPEAL_WINDOW_SECS = 60; // long enough for a judge to read the verdict and actually click Appeal; settle unlocks after
 const VOTE_WINDOW_SECS = 600; // jurors get 10 min to commit + reveal before settle unlocks
 const MIN_FEE_XLM = 1; // contract rejects verification fees below 1 XLM
 
@@ -275,6 +275,9 @@ function humanizeError(e: unknown, action: string): string {
 }
 
 function logTx(entry: Omit<TxEntry, 'time'>): void {
+  // One row per transaction: a later status update for the same hash
+  // (pending -> ok/err) replaces the earlier row instead of duplicating it.
+  if (entry.hash) state.txlog = state.txlog.filter((t) => t.hash !== entry.hash);
   state.txlog.unshift({ ...entry, time: Date.now() });
   state.txlog = state.txlog.slice(0, 60);
   save();
@@ -551,10 +554,12 @@ async function refreshFromChain(ch: Challenge): Promise<void> {
     if (raw.pool_id !== undefined && raw.pool_id !== null) ch.poolId = String(raw.pool_id);
     if (raw.vote_window_secs) ch.voteWindowSecs = num(raw.vote_window_secs, ch.voteWindowSecs ?? VOTE_WINDOW_SECS);
     if (raw.vote_deadline) ch.voteDeadline = num(raw.vote_deadline, 0) * 1000;
-    if (raw.appeal_deadline) ch.appealDeadline = num(raw.appeal_deadline, 0) * 1000;
-    else if (ch.status === 3 && !ch.appealDeadline) {
-      // No on-chain appeal deadline exposed: approximate from first sight of
-      // the verdict so the settle countdown still shows something honest-ish.
+    if (raw.appeal_window_secs) ch.appealWindowSecs = num(raw.appeal_window_secs, ch.appealWindowSecs ?? APPEAL_WINDOW_SECS);
+    if (raw.decided_at && num(raw.decided_at, 0) > 0) {
+      // Chain truth: appeal deadline = decided_at + appeal_window_secs,
+      // exactly what the contract enforces — countdown matches the chain.
+      ch.appealDeadline = (num(raw.decided_at, 0) + (ch.appealWindowSecs ?? APPEAL_WINDOW_SECS)) * 1000;
+    } else if (ch.status === 3 && !ch.appealDeadline) {
       ch.appealDeadline = Date.now() + (ch.appealWindowSecs ?? APPEAL_WINDOW_SECS) * 1000;
     }
     save();
@@ -1723,8 +1728,17 @@ function accountsCardHtml(): string {
 }
 
 function txLogHtml(): string {
-  const entries = state.txlog.length
-    ? state.txlog.map((t) => `<div class="entry">
+  // Dedupe by hash at render too, so logs persisted before the logTx
+  // dedupe (pending + ok rows for one tx) still show one row per tx.
+  const seen = new Set<string>();
+  const rows = state.txlog.filter((t) => {
+    if (!t.hash) return true;
+    if (seen.has(t.hash)) return false;
+    seen.add(t.hash);
+    return true;
+  });
+  const entries = rows.length
+    ? rows.map((t) => `<div class="entry">
         <span class="${t.status === 'ok' ? 'ok' : t.status === 'err' ? 'err' : 'pend'}">${t.status === 'ok' ? '✓' : t.status === 'err' ? '✗' : t.status === 'sim' ? '◇' : '…'}</span>
         <span>${esc(t.label)}${t.detail ? ` <span class="muted">— ${esc(t.detail)}</span>` : ''}</span>
         ${t.hash ? `<a href="${explorerTxUrl(t.hash)}" target="_blank" rel="noopener">${esc(t.hash.slice(0, 16))}… ↗</a>` : ''}
@@ -1833,8 +1847,9 @@ function render(): void {
     <div class="logo">Proof <span class="or">or</span> <span class="pay">Pay</span></div>
     <span class="badge testnet">Stellar testnet</span>
     ${deployed()
-      ? `<span class="badge live" title="${esc(CONTRACT_ID)}">● Contract live ${shortAddr(CONTRACT_ID)}</span>`
+      ? `<a class="badge live" href="${EXPLORER_CONTRACT_URL}" target="_blank" rel="noopener" title="View contract ${esc(CONTRACT_ID)} on stellar.expert">● Contract live ${shortAddr(CONTRACT_ID)} ↗</a>`
       : '<span class="badge sim">◇ Local simulation — contract not deployed yet</span>'}
+    <a class="badge github" href="${GITHUB_URL}" target="_blank" rel="noopener" title="Source code on GitHub">GitHub ↗</a>
     <div class="spacer"></div>
     <div class="role-switch" role="tablist" aria-label="View as">
       <button data-action="role" data-role="challenger" class="${state.role === 'challenger' ? 'active' : ''}">🙋 Challenger</button>
@@ -1869,7 +1884,7 @@ function render(): void {
 
   <main id="play">
     ${deployed()
-      ? `<div class="banner live">🟢 <b>Live on Stellar testnet.</b> Contract <span class="mono">${esc(shortAddr(CONTRACT_ID))}</span> — every action below is a real Soroban transaction. Demo accounts are generated in your browser and funded by Friendbot.</div>`
+      ? `<div class="banner live">🟢 <b>Live on Stellar testnet.</b> Contract <a class="mono" href="${EXPLORER_CONTRACT_URL}" target="_blank" rel="noopener">${esc(shortAddr(CONTRACT_ID))} ↗</a> — every action below is a real Soroban transaction. Demo accounts are generated in your browser and funded by Friendbot. Source: <a href="${GITHUB_URL}" target="_blank" rel="noopener">github.com/jiangonemm/proof-or-pay ↗</a></div>`
       : `<div class="banner">🟣 <b>Local simulation mode.</b> The contract isn’t deployed yet (<span class="mono">CONTRACT_ID</span> in <span class="mono">src/config.ts</span> is still a placeholder),
         so the full flow runs locally with demo data — no fake transaction hashes. Paste the deployed contract id into config and this exact UI goes live on testnet.</div>`}
     ${replayHtml()}
@@ -1885,7 +1900,8 @@ function render(): void {
   <footer><div class="inner">
     PROOF OR PAY — a Stellar Hacks project. Commitment stakes, random juries, blind commit–reveal voting.<br/>
     Testnet only · demo accounts live in your browser · RPC soroban-testnet.stellar.org ·
-    <a href="https://stellar.expert/explorer/testnet" target="_blank" rel="noopener">stellar.expert ↗</a><br/>
+    <a href="${EXPLORER_CONTRACT_URL}" target="_blank" rel="noopener">contract on stellar.expert ↗</a> ·
+    <a href="${GITHUB_URL}" target="_blank" rel="noopener">GitHub source ↗</a><br/>
     说到做到，做不到就赔付。Proof, or pay.
   </div></footer>`;
 }

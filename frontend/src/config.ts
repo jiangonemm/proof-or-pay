@@ -19,6 +19,8 @@ export const RPC_URL = 'https://soroban-testnet.stellar.org';
 export const HORIZON_URL = 'https://horizon-testnet.stellar.org';
 export const FRIENDBOT_URL = 'https://friendbot.stellar.org';
 export const EXPLORER_TX_BASE = 'https://stellar.expert/explorer/testnet/tx';
+export const EXPLORER_CONTRACT_URL = `https://stellar.expert/explorer/testnet/contract/${CONTRACT_ID}`;
+export const GITHUB_URL = 'https://github.com/jiangonemm/proof-or-pay';
 
 /** True only when CONTRACT_ID looks like a real Soroban contract id. */
 export function isContractDeployed(): boolean {
