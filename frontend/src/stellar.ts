@@ -133,57 +133,159 @@ export interface InvokeResult {
   returnValue: unknown;
 }
 
+export interface InvokeOptions {
+  /**
+   * Called the moment the transaction hash is known (right after
+   * sendTransaction accepts it, before polling). Callers persist the hash
+   * immediately so a timeout / crash / reload can later ask the chain what
+   * actually happened instead of blindly re-sending (and double-paying).
+   */
+  onHash?: (hash: string) => void;
+}
+
 /**
- * Invoke a contract method signed by `signer`. Throws with a readable
- * message on simulation / submission / on-chain failure.
+ * Failure classification for idempotency handling. The distinction that
+ * matters: did money possibly move?
+ * - 'pre-send'       simulation/build failed; nothing was submitted. Safe to retry.
+ * - 'send-rejected'  RPC rejected the tx (ERROR); it was not included. Safe to retry.
+ * - 'send-ambiguous' sendTransaction itself threw (network); the tx may or may
+ *                    not have been submitted. Must check chain state before retry.
+ * - 'onchain-failed' tx landed and reverted. Safe to retry (no state change).
+ * - 'timeout-unknown' polling gave up; tx may still land. Must check by hash.
+ */
+export type InvokeErrorCode =
+  | 'pre-send' | 'send-rejected' | 'send-ambiguous' | 'onchain-failed' | 'timeout-unknown';
+
+export class InvokeError extends Error {
+  code: InvokeErrorCode;
+  hash?: string;
+  constructor(code: InvokeErrorCode, message: string, hash?: string) {
+    super(message);
+    this.name = 'InvokeError';
+    this.code = code;
+    this.hash = hash;
+  }
+  /** True when the transaction might have landed — never blind-retry these. */
+  get ambiguous(): boolean {
+    return this.code === 'send-ambiguous' || this.code === 'timeout-unknown';
+  }
+}
+
+export interface TxStatus {
+  status: 'SUCCESS' | 'FAILED' | 'NOT_FOUND';
+  returnValue: unknown;
+}
+
+/** Ask the chain for a transaction's final state by hash (idempotency check). */
+export async function checkTx(hash: string): Promise<TxStatus> {
+  const result = await getServer().getTransaction(hash);
+  if (result.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+    let returnValue: unknown;
+    try {
+      returnValue = result.returnValue ? scValToNative(result.returnValue) : undefined;
+    } catch { returnValue = undefined; } // landed fine; decode is best-effort
+    return { status: 'SUCCESS', returnValue };
+  }
+  if (result.status === rpc.Api.GetTransactionStatus.FAILED) {
+    return { status: 'FAILED', returnValue: undefined };
+  }
+  return { status: 'NOT_FOUND', returnValue: undefined };
+}
+
+/**
+ * Invoke a contract method signed by `signer`. Throws InvokeError with a
+ * readable message + failure classification (see above) on simulation /
+ * submission / on-chain failure / polling timeout.
  */
 export async function invoke(
   method: string,
   args: xdr.ScVal[],
   signer: Keypair,
+  opts?: InvokeOptions,
 ): Promise<InvokeResult> {
   if (!isContractDeployed()) {
-    throw new Error('Contract not deployed yet — set CONTRACT_ID in src/config.ts');
+    throw new InvokeError('pre-send', 'Contract not deployed yet — set CONTRACT_ID in src/config.ts');
   }
   const srv = getServer();
   const contract = new Contract(CONTRACT_ID);
-  const account = await srv.getAccount(signer.publicKey());
 
-  const tx = new TransactionBuilder(account, {
-    fee: BASE_FEE,
-    networkPassphrase: NETWORK_PASSPHRASE,
-  })
-    .addOperation(contract.call(method, ...args))
-    .setTimeout(120)
-    .build();
+  let prepared;
+  try {
+    const account = await srv.getAccount(signer.publicKey());
+    const tx = new TransactionBuilder(account, {
+      fee: BASE_FEE,
+      networkPassphrase: NETWORK_PASSPHRASE,
+    })
+      .addOperation(contract.call(method, ...args))
+      .setTimeout(120)
+      .build();
+    // Soroban txs must be prepared: this simulates and fills in the
+    // footprint, resource fees and auth entries. A simulation error here
+    // (e.g. AlreadyCommitted) means nothing was submitted.
+    prepared = await srv.prepareTransaction(tx);
+    prepared.sign(signer);
+  } catch (e) {
+    throw new InvokeError('pre-send', `${method} was not submitted: ${String(e)}`);
+  }
 
-  // Soroban txs must be prepared: this simulates and fills in the
-  // footprint, resource fees and auth entries.
-  const prepared = await srv.prepareTransaction(tx);
-  prepared.sign(signer);
-
-  const sent = await srv.sendTransaction(prepared);
+  let sent;
+  try {
+    sent = await srv.sendTransaction(prepared);
+  } catch (e) {
+    // Network-level failure: the RPC may still have received and queued it.
+    throw new InvokeError('send-ambiguous', `sendTransaction for ${method} threw (outcome unknown): ${String(e)}`);
+  }
   if (sent.status === 'ERROR') {
-    throw new Error(`sendTransaction failed for ${method}: ${JSON.stringify(sent.errorResult ?? sent)}`);
+    throw new InvokeError(
+      'send-rejected',
+      `sendTransaction rejected ${method}: ${JSON.stringify(sent.errorResult ?? sent)}`,
+      sent.hash,
+    );
+  }
+  if (sent.status === 'TRY_AGAIN_LATER') {
+    // Not queued. The hash is deterministic for this signed tx, but it was
+    // not accepted, so a fresh attempt (new sequence) is the way forward.
+    throw new InvokeError('send-rejected', `sendTransaction asked to retry ${method} later (tx not queued)`, sent.hash);
   }
 
   const hash = sent.hash;
+  opts?.onHash?.(hash); // persist BEFORE polling — this is the idempotency anchor
+
   // Poll until the transaction lands (testnet ledgers close ~every 5s).
+  // Transient getTransaction errors do not mean the tx failed; keep polling.
   for (let attempt = 0; attempt < 40; attempt++) {
     await sleep(1500);
-    const result = await srv.getTransaction(hash);
-    if (result.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-      return {
-        hash,
-        returnValue: result.returnValue ? scValToNative(result.returnValue) : undefined,
-      };
+    let result: TxStatus;
+    try {
+      result = await checkTx(hash);
+    } catch {
+      continue;
     }
-    if (result.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new Error(`Transaction ${method} failed on-chain (${hash})`);
+    if (result.status === 'SUCCESS') return { hash, returnValue: result.returnValue };
+    if (result.status === 'FAILED') {
+      throw new InvokeError('onchain-failed', `Transaction ${method} failed on-chain (${hash})`, hash);
     }
     // NOT_FOUND -> keep polling
   }
-  throw new Error(`Timed out waiting for ${method} tx ${hash} to confirm`);
+  // Final word from the chain before declaring a timeout: if it landed in
+  // the meantime, report success instead of scaring the user into a retry
+  // that would pay twice.
+  try {
+    const final = await checkTx(hash);
+    if (final.status === 'SUCCESS') return { hash, returnValue: final.returnValue };
+    if (final.status === 'FAILED') {
+      throw new InvokeError('onchain-failed', `Transaction ${method} failed on-chain (${hash})`, hash);
+    }
+  } catch (e) {
+    if (e instanceof InvokeError) throw e;
+    // check itself failed — fall through to timeout-unknown with the hash
+  }
+  throw new InvokeError(
+    'timeout-unknown',
+    `Timed out waiting for ${method} tx ${hash} to confirm — it may still land. ` +
+    'Do not re-send blindly; check the hash / chain state first.',
+    hash,
+  );
 }
 
 /** Read-only contract call via simulation. `source` just needs to exist on testnet. */
@@ -220,11 +322,12 @@ export async function readContract(
 
 export const chain = {
   /** Register into this visitor's own jury pool (pool_id isolates demo pools). */
-  registerVerifier(signer: Keypair, poolId: bigint, stakeStroops: bigint, kind: 0 | 1) {
+  registerVerifier(signer: Keypair, poolId: bigint, stakeStroops: bigint, kind: 0 | 1, opts?: InvokeOptions) {
     return invoke(
       'register_verifier',
       [argAddress(signer.publicKey()), argU64(poolId), argI128(stakeStroops), argU32(kind)],
       signer,
+      opts,
     );
   },
   createChallenge(
@@ -237,6 +340,7 @@ export const chain = {
     durationSecs: number,
     appealWindowSecs: number,
     voteWindowSecs: number,
+    opts?: InvokeOptions,
   ) {
     return invoke(
       'create_challenge',
@@ -252,29 +356,31 @@ export const chain = {
         argU64(voteWindowSecs),
       ],
       signer,
+      opts,
     );
   },
-  submitProof(signer: Keypair, challengeId: number, proofHashHex: string, proofUri: string, code: string) {
+  submitProof(signer: Keypair, challengeId: number, proofHashHex: string, proofUri: string, code: string, opts?: InvokeOptions) {
     return invoke(
       'submit_proof',
       [argAddress(signer.publicKey()), argU64(challengeId), argBytes(hexToBytes(proofHashHex)), argString(proofUri), argString(code)],
       signer,
+      opts,
     );
   },
-  assignJury(signer: Keypair, challengeId: number) {
-    return invoke('assign_jury', [argU64(challengeId)], signer);
+  assignJury(signer: Keypair, challengeId: number, opts?: InvokeOptions) {
+    return invoke('assign_jury', [argU64(challengeId)], signer, opts);
   },
-  commitVote(signer: Keypair, challengeId: number, commitHash: string) {
-    return invoke('commit_vote', [argAddress(signer.publicKey()), argU64(challengeId), argBytes(hexToBytes(commitHash))], signer);
+  commitVote(signer: Keypair, challengeId: number, commitHash: string, opts?: InvokeOptions) {
+    return invoke('commit_vote', [argAddress(signer.publicKey()), argU64(challengeId), argBytes(hexToBytes(commitHash))], signer, opts);
   },
-  revealVote(signer: Keypair, challengeId: number, vote: boolean, salt: Uint8Array) {
-    return invoke('reveal_vote', [argAddress(signer.publicKey()), argU64(challengeId), argBool(vote), argBytes(salt)], signer);
+  revealVote(signer: Keypair, challengeId: number, vote: boolean, salt: Uint8Array, opts?: InvokeOptions) {
+    return invoke('reveal_vote', [argAddress(signer.publicKey()), argU64(challengeId), argBool(vote), argBytes(salt)], signer, opts);
   },
-  appeal(signer: Keypair, challengeId: number, appealFeeStroops: bigint) {
-    return invoke('appeal', [argAddress(signer.publicKey()), argU64(challengeId), argI128(appealFeeStroops)], signer);
+  appeal(signer: Keypair, challengeId: number, appealFeeStroops: bigint, opts?: InvokeOptions) {
+    return invoke('appeal', [argAddress(signer.publicKey()), argU64(challengeId), argI128(appealFeeStroops)], signer, opts);
   },
-  settle(signer: Keypair, challengeId: number) {
-    return invoke('settle', [argU64(challengeId)], signer);
+  settle(signer: Keypair, challengeId: number, opts?: InvokeOptions) {
+    return invoke('settle', [argU64(challengeId)], signer, opts);
   },
   getChallenge(source: string, challengeId: number) {
     return readContract('get_challenge', [argU64(challengeId)], source);
@@ -284,6 +390,9 @@ export const chain = {
   },
   getVerifier(source: string, poolId: bigint, addr: string) {
     return readContract('get_verifier', [argU64(poolId), argAddress(addr)], source);
+  },
+  challengeCount(source: string) {
+    return readContract('challenge_count', [], source);
   },
 };
 

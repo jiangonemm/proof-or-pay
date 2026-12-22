@@ -204,3 +204,27 @@ footer a{color:var(--lime)}
 .spin{display:inline-block;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(max-width:640px){.hero{padding-top:36px}.card{padding:18px}.vote-row{grid-template-columns:1fr}}
+
+/* ---------- 30-second replay ---------- */
+.replay-stage{display:grid;grid-template-columns:150px 1fr;gap:22px;border:var(--line);
+  box-shadow:var(--shadow-sm);padding:24px;align-items:start;transition:background .3s}
+.replay-icon{font-size:5.2rem;line-height:1;text-align:center;background:#fff;border:var(--line);
+  box-shadow:var(--shadow-sm);padding:22px 0;transform:rotate(-3deg)}
+.replay-kicker{font-family:var(--font-mono);font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.1em}
+.replay-title{font-family:var(--font-display);text-transform:uppercase;font-size:clamp(1.4rem,3.4vw,2.1rem);line-height:1.05;margin:4px 0 8px}
+.replay-copy p{line-height:1.55;font-weight:500;max-width:680px}
+.replay-chips{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
+.replay-chips span{font-family:var(--font-mono);font-size:.68rem;font-weight:700;text-transform:uppercase;
+  background:var(--ink);color:var(--lime);border:2px solid var(--ink);border-radius:999px;padding:3px 10px}
+.replay-txs{display:flex;flex-direction:column;gap:7px;margin-top:12px}
+.replay-txs a{font-family:var(--font-mono);font-size:.78rem;font-weight:700;background:#fff;
+  border:2px solid var(--ink);padding:7px 11px;text-decoration:none;box-shadow:3px 3px 0 var(--ink);width:fit-content;max-width:100%;word-break:break-all}
+.replay-txs a:hover{background:var(--lime)}
+.replay-progress{height:12px;border:var(--line);background:#fff;margin-top:16px}
+.replay-progress div{height:100%;background:var(--coral);transition:width .35s}
+.replay-controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.replay-dots{display:inline-flex;gap:7px;margin-left:6px}
+.replay-dot{width:15px;height:15px;border-radius:50%;border:2px solid var(--ink);background:#fff;padding:0}
+.replay-dot.done{background:var(--lime)}
+.replay-dot.now{background:var(--coral);transform:scale(1.25)}
+@media(max-width:640px){.replay-stage{grid-template-columns:1fr}.replay-icon{font-size:3.4rem;padding:14px 0}}

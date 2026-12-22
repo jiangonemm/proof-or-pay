@@ -21,6 +21,28 @@ test matrix and a reviewer checklist.
 needed; hit *Start Demo* and the page creates funded testnet accounts and
 walks the full loop (stake → proof → blind jury → settle) in your browser.
 
+## Judge Quick Start (30 seconds)
+
+1. **Watch the replay** — open the [live demo](https://jiangonemm.github.io/proof-or-pay/)
+   and hit **▶ 30-second replay**: a step-by-step replay of a real, already
+   settled on-chain loop (challenge #1, 2–1 PASS) with every transaction
+   linked to stellar.expert. No wallet, no waiting, cannot fail.
+2. **Or try it live** — hit **Try it live / Start demo** on the same page:
+   the browser creates funded testnet accounts, seeds your own isolated
+   jury pool, and you walk stake → proof → blind jury → settle yourself.
+   Budget 1–2 minutes; every step shows its tx hash.
+3. **Verify on-chain** — contract
+   [`CDB2CTNBQPD5OTLYRHYECXTIDGQIFVFCB2PZ2BN2TVOF7WKFSA2SURK2`](https://stellar.expert/explorer/testnet/contract/CDB2CTNBQPD5OTLYRHYECXTIDGQIFVFCB2PZ2BN2TVOF7WKFSA2SURK2);
+   key txs: [create](https://stellar.expert/explorer/testnet/tx/0cf70cf0839ffd5aa796c9aea246aab8601f038849babd940b6add743ce6a502) ·
+   [proof](https://stellar.expert/explorer/testnet/tx/6fa50572e904763cc6c4db8b7665fd6e4d2bb02edd68b261769cea51f847c172) ·
+   [draw jury](https://stellar.expert/explorer/testnet/tx/653f2aaaf87975e839cd2e0b57eeaf6be2dcc96ebe84366b0aee8246c3cddc97) ·
+   [settle](https://stellar.expert/explorer/testnet/tx/7cc3b9f54651d6c843da77db3c17b3eaeaaba66104681790112b684d6701a6ce) ·
+   [timeout payout](https://stellar.expert/explorer/testnet/tx/4c0c4c1cfa786e31e2a4612257140cd0f8839fbd9b458df5803d03d6810df0e1) ·
+   all hashes in [`deployments/testnet.json`](deployments/testnet.json).
+4. **Run the tests** — `cargo test` (15 unit tests: full loop, pool
+   isolation, vote-deadline settlement, copied-commit rejection,
+   beneficiary exclusion, parameter validation).
+
 ## Live on Stellar testnet
 
 - Contract: [`CDB2CTNBQPD5OTLYRHYECXTIDGQIFVFCB2PZ2BN2TVOF7WKFSA2SURK2`](https://stellar.expert/explorer/testnet/contract/CDB2CTNBQPD5OTLYRHYECXTIDGQIFVFCB2PZ2BN2TVOF7WKFSA2SURK2)

@@ -2,8 +2,14 @@ import './style.css';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, isContractDeployed } from './config';
 import {
+  InvokeError,
   accountExists,
+  argAddress,
+  argBool,
+  argBytes,
+  argU64,
   chain,
+  checkTx,
   commitHashHex,
   explorerAccountUrl,
   explorerTxUrl,
@@ -11,6 +17,7 @@ import {
   hexToBytes,
   bytesToHex,
   isValidAddress,
+  readContract,
   sha256Hex,
   sleep,
   stroopsToXlm,
@@ -44,6 +51,41 @@ interface VoteRecord {
   saltHex?: string;
   vote?: boolean;
   revealed?: boolean;
+  /** Commit tx sent (or attempted) but not yet confirmed on-chain. The
+   *  salt/hash are persisted before sending so a retry reuses the exact
+   *  same commitment instead of generating a new salt the chain would
+   *  reject (AlreadyCommitted) and could never reveal. */
+  pending?: boolean;
+}
+
+/**
+ * Client-side idempotency record for one logical write operation.
+ * Persisted in localStorage (inside State) BEFORE the tx is sent, with the
+ * hash filled in the moment sendTransaction accepts it. If the UI later
+ * reports failure but the tx actually landed (timeout, reload, RPC hiccup),
+ * a retry finds this record, asks the chain what happened, and syncs local
+ * state instead of paying twice. This matters most where the contract has
+ * no replay guard: create_challenge (stake+fee again) and
+ * register_verifier (bond tops up again).
+ */
+interface IdemRecord {
+  key: string; // client-generated idempotency key (uuid)
+  op: string; // e.g. 'create_challenge'
+  target: string; // logical target, e.g. 'challenger:<pk>' / 'challenge:3:juror:<pk>'
+  fingerprint: string; // params summary, for matching on-chain state
+  status: 'pending' | 'confirmed' | 'failed' | 'unknown';
+  hash?: string;
+  /** Local state has been synced from this op's result. A confirmed but
+   *  unsynced record (crash between confirm and sync) still blocks resend. */
+  synced?: boolean;
+  meta?: Record<string, string | number>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Thrown when a previous attempt may still land — retry must wait, not resend. */
+class IdemPendingError extends Error {
+  constructor(message: string) { super(message); this.name = 'IdemPendingError'; }
 }
 
 interface Challenge {
@@ -91,6 +133,7 @@ interface State {
   role: Role;
   actingJuror: string; // publicKey
   poolId: string | null; // this visitor's private jury pool (u64 as string)
+  idem: IdemRecord[]; // idempotency records for write ops (newest first)
 }
 
 const LS_KEY = 'proof-or-pay-v1';
@@ -113,14 +156,14 @@ function exampleChallenges(): Challenge[] {
   return [
     {
       id: 9001, challenger: 'example-a', challengerLabel: 'Aiko (example)', beneficiary: 'example-b',
-      beneficiaryLabel: 'City food bank', goal: 'Post 7 AI videos in 7 days — day 7 proof',
+      beneficiaryLabel: 'City food bank', goal: 'Post today’s AI video before 9pm — one proof (example)',
       stakeXlm: 200, feeXlm: 9, deadline: now - 86400000, code: 'POP-7K2Q', status: 4,
-      proofHash: 'a1b2…example', proofUri: 'https://example.com/aiko-day7', jury: [], round: 1, outcome: 1,
+      proofHash: 'a1b2…example', proofUri: 'https://example.com/aiko-today', jury: [], round: 1, outcome: 1,
       votes: {}, example: true, createdAt: now - 2 * 86400000,
     },
     {
       id: 9002, challenger: 'example-c', challengerLabel: 'Marco (example)', beneficiary: 'example-d',
-      beneficiaryLabel: 'Marco’s rival gym', goal: '5:30 AM run, 5 days straight. No snooze.',
+      beneficiaryLabel: 'Marco’s rival gym', goal: '5:30 AM run today. No snooze. (example)',
       stakeXlm: 150, feeXlm: 9, deadline: now - 3600000, code: 'POP-9X4M', status: 5,
       proofHash: '', proofUri: '', jury: [], round: 1, outcome: 2,
       votes: {}, example: true, createdAt: now - 86400000,
@@ -131,7 +174,7 @@ function exampleChallenges(): Challenge[] {
 function freshState(): State {
   return {
     accounts: [], challenges: exampleChallenges(), txlog: [], nextLocalId: 1,
-    activeChallengeId: null, role: 'challenger', actingJuror: '', poolId: null,
+    activeChallengeId: null, role: 'challenger', actingJuror: '', poolId: null, idem: [],
   };
 }
 
@@ -156,7 +199,7 @@ const VOTE_WINDOW_SECS = 600; // jurors get 10 min to commit + reveal before set
 const MIN_FEE_XLM = 1; // contract rejects verification fees below 1 XLM
 
 const form = {
-  goal: 'Post an AI video every day for 7 days',
+  goal: 'Post today’s AI video before 9pm — one proof, today',
   stake: '100',
   fee: '6',
   durationMin: '5',
@@ -207,7 +250,12 @@ function demoReady(): boolean {
 
 /** Map a raw chain/network error to something a human can act on. Raw detail goes to the tx log. */
 function humanizeError(e: unknown, action: string): string {
+  if (e instanceof IdemPendingError) return e.message;
   const raw = String(e).toLowerCase();
+  if (e instanceof InvokeError && e.ambiguous) {
+    return `${action} didn't confirm — but the transaction may still have landed on-chain. ` +
+      'Hit retry: it checks the chain first and will NOT charge you twice.';
+  }
   if (raw.includes('insufficient') || raw.includes('balance') || raw.includes('underfunded')) {
     return `${action} failed: an account doesn't have enough testnet XLM. Top up via Start demo / Retry, then try again.`;
   }
@@ -221,7 +269,7 @@ function humanizeError(e: unknown, action: string): string {
     return `${action} failed: the verification fee must be at least ${MIN_FEE_XLM} XLM.`;
   }
   if (raw.includes('timed out') || raw.includes('timeout') || raw.includes('network') || raw.includes('fetch') || raw.includes('429')) {
-    return `${action} didn't confirm in time — testnet may be slow or rate-limiting. Check the transaction log, wait a few seconds, and retry.`;
+    return `${action} didn't confirm in time — testnet may be slow or rate-limiting. Retry is safe: it checks the chain before re-sending anything.`;
   }
   return `${action} didn't go through. The raw error is in the transaction log below — you can safely try again.`;
 }
@@ -245,20 +293,237 @@ function keypairOf(account: Account): Keypair {
   return Keypair.fromSecret(account.secret);
 }
 
-/** Run a chain write (or its local-simulation mirror) and log the result. */
-async function runTx<T>(
-  label: string,
-  onChain: () => Promise<{ hash: string; returnValue: unknown }>,
-  simulate: () => T,
-): Promise<{ hash?: string; value: T | unknown }> {
-  if (!deployed()) {
-    const value = simulate();
-    logTx({ label, status: 'sim', detail: 'local simulation (contract not deployed yet)' });
-    return { value };
+// ---------------------------------------------------------------------------
+// Idempotent writes — never pay twice for one logical operation.
+//
+// Every write goes through runIdempotentTx:
+//  1. Before sending, an IdemRecord (uuid key + op + target + fingerprint)
+//     is persisted to localStorage with status 'pending'.
+//  2. The tx hash is written into the record the moment sendTransaction
+//     accepts it (onHash), before polling.
+//  3. Definitive failures (simulation revert, RPC rejection, on-chain
+//     revert) mark the record 'failed' — a retry may re-send.
+//  4. Ambiguous failures (polling timeout, send threw) mark it 'unknown'.
+//     A retry first resolves the old record against the chain — by hash
+//     (getTransaction) and/or by reading contract state (checkOnChain) —
+//     and only re-sends if the previous attempt provably did not land.
+//     If it did land, local state syncs from chain and nothing is re-sent.
+//  5. Buttons are disabled while `busy`, so a double-click can't even
+//     start a second attempt; this layer covers timeout/reload retries.
+// ---------------------------------------------------------------------------
+
+type ChainCheck = { done: true; value?: unknown } | { done: false };
+
+interface IdemSpec<T> {
+  op: string;
+  target: string;
+  fingerprint: string;
+  label: string;
+  meta?: Record<string, string | number>;
+  /** Extra meta captured right before a fresh attempt (e.g. challenge_count baseline). */
+  prepareMeta?: () => Promise<Record<string, string | number>>;
+  /** Ask contract state whether this op already landed. Throw = couldn't tell (blocks resend). */
+  checkOnChain?: (rec: IdemRecord) => Promise<ChainCheck>;
+  send: (opts: { onHash: (hash: string) => void }) => Promise<{ hash: string; returnValue: unknown }>;
+  simulate: () => T;
+}
+
+interface IdemResult<T> {
+  hash?: string;
+  value: T | unknown;
+  /** True when a previous attempt had already landed and we synced instead of re-sending. */
+  recovered: boolean;
+  idemKey?: string;
+}
+
+const TX_VALIDITY_MS = 120_000; // invoke() sets a 120s tx timeout
+const TX_GRACE_MS = 60_000; // ledger-close / RPC lag margin after expiry
+
+function activeIdemRecord(op: string, target: string): IdemRecord | undefined {
+  return (state.idem ?? []).find(
+    (r) => r.op === op && r.target === target &&
+      (r.status === 'pending' || r.status === 'unknown' || (r.status === 'confirmed' && !r.synced)),
+  );
+}
+
+function markIdemSynced(key?: string): void {
+  if (!key) return;
+  const rec = (state.idem ?? []).find((r) => r.key === key);
+  if (rec) { rec.synced = true; rec.updatedAt = Date.now(); save(); }
+}
+
+/** True if a simulation error string carries the given contract error. */
+function simErrorIs(e: unknown, code: number, name: string): boolean {
+  const s = String(e);
+  return s.includes(name) || new RegExp(`#${code}\\b`).test(s);
+}
+const looksLikeContractError = (e: unknown): boolean => /contract|#\d+/i.test(String(e));
+
+/**
+ * Resolve a previous attempt against the chain.
+ * Returns 'done' (it landed — sync, don't resend), 'dead' (provably did
+ * not land — safe to send a fresh attempt), or throws IdemPendingError
+ * when it might still land / we cannot tell.
+ */
+async function resolveExisting<T>(
+  rec: IdemRecord,
+  spec: IdemSpec<T>,
+): Promise<{ outcome: 'done'; value?: unknown } | { outcome: 'dead' }> {
+  const age = Date.now() - rec.createdAt;
+  const pendingMsg =
+    `Your previous ${spec.op.replace(/_/g, ' ')} may still be landing on-chain — ` +
+    'not re-sending, so you can’t be charged twice. Wait a few seconds and hit retry; ' +
+    'it will check the chain and sync.';
+  const checkState = async (): Promise<ChainCheck> => {
+    if (!spec.checkOnChain) return { done: false };
+    try {
+      return await spec.checkOnChain(rec);
+    } catch {
+      throw new IdemPendingError(
+        `Couldn't verify your previous ${spec.op.replace(/_/g, ' ')} against the chain just now — ` +
+        'not re-sending, so you can’t be charged twice. Wait a few seconds and hit retry.');
+    }
+  };
+
+  if (rec.status === 'confirmed') {
+    // It landed; we just crashed before syncing local state. Recover the
+    // return value from chain state if we don't have it.
+    const stateCheck = await checkState();
+    return { outcome: 'done', value: stateCheck.done ? stateCheck.value : undefined };
   }
-  const { hash, returnValue } = await onChain();
-  logTx({ label, hash, status: 'ok' });
-  return { hash, value: returnValue };
+
+  if (rec.hash) {
+    // Poll the hash for up to ~30s (or until the tx can no longer land).
+    const deadline = Math.min(Date.now() + 30_000, rec.createdAt + TX_VALIDITY_MS + TX_GRACE_MS);
+    for (;;) {
+      let tx: Awaited<ReturnType<typeof checkTx>> | null = null;
+      try { tx = await checkTx(rec.hash); } catch { /* RPC hiccup — keep trying */ }
+      if (tx?.status === 'SUCCESS') {
+        let value = tx.returnValue;
+        if (value === undefined) {
+          const stateCheck = await checkState().catch(() => ({ done: false } as ChainCheck));
+          if (stateCheck.done) value = stateCheck.value;
+        }
+        return { outcome: 'done', value };
+      }
+      if (tx?.status === 'FAILED') return { outcome: 'dead' };
+      if (Date.now() >= deadline) break;
+      await sleep(3000);
+    }
+    if (Date.now() - rec.createdAt > TX_VALIDITY_MS + TX_GRACE_MS) {
+      // Past the tx timeout: it can never land now. One last state check
+      // (covers a hash we recorded for a tx that landed under a re-send),
+      // then it's safe to try again.
+      const stateCheck = await checkState();
+      return stateCheck.done ? { outcome: 'done', value: stateCheck.value } : { outcome: 'dead' };
+    }
+    throw new IdemPendingError(pendingMsg);
+  }
+
+  // No hash recorded: either we crashed before submitting, or the send
+  // itself threw ambiguously. Contract state is the only witness — poll
+  // it for ~24s (a submitted Soroban tx lands within a ledger or two);
+  // if the op still hasn't appeared, it was not submitted.
+  if (spec.checkOnChain) {
+    const until = Date.now() + 24_000;
+    for (;;) {
+      const stateCheck = await checkState();
+      if (stateCheck.done) return { outcome: 'done', value: stateCheck.value };
+      if (Date.now() >= until || age > TX_VALIDITY_MS + TX_GRACE_MS) break;
+      await sleep(4000);
+    }
+    return { outcome: 'dead' };
+  }
+  if (rec.status === 'unknown' && age <= TX_VALIDITY_MS + TX_GRACE_MS) {
+    throw new IdemPendingError(pendingMsg);
+  }
+  return { outcome: 'dead' };
+}
+
+async function runIdempotentTx<T>(spec: IdemSpec<T>): Promise<IdemResult<T>> {
+  if (!deployed()) {
+    const value = spec.simulate();
+    logTx({ label: spec.label, status: 'sim', detail: 'local simulation (contract not deployed yet)' });
+    return { value, recovered: false };
+  }
+  state.idem = state.idem ?? [];
+
+  const existing = activeIdemRecord(spec.op, spec.target);
+  if (existing) {
+    const resolved = await resolveExisting(existing, spec);
+    if (resolved.outcome === 'done') {
+      existing.status = 'confirmed';
+      existing.updatedAt = Date.now();
+      save();
+      logTx({
+        label: spec.label, hash: existing.hash, status: 'ok',
+        detail: 'previous attempt had already landed on-chain — synced, NOT re-sent (no double charge)',
+      });
+      toast('♻️ That had already landed on-chain — synced your view, nothing charged twice.');
+      return { hash: existing.hash, value: resolved.value, recovered: true, idemKey: existing.key };
+    }
+    existing.status = 'failed'; // provably dead — a fresh attempt is safe
+    existing.updatedAt = Date.now();
+    save();
+  }
+
+  let meta = spec.meta;
+  if (!meta && spec.prepareMeta) {
+    try { meta = await spec.prepareMeta(); } catch { meta = undefined; }
+  }
+  const rec: IdemRecord = {
+    key: crypto.randomUUID(),
+    op: spec.op, target: spec.target, fingerprint: spec.fingerprint,
+    status: 'pending', synced: false, meta,
+    createdAt: Date.now(), updatedAt: Date.now(),
+  };
+  state.idem.unshift(rec);
+  state.idem = state.idem.slice(0, 120);
+  save(); // persisted BEFORE sending — a crash from here on is recoverable
+
+  try {
+    const { hash, returnValue } = await spec.send({
+      onHash: (h) => {
+        rec.hash = h;
+        rec.updatedAt = Date.now();
+        save();
+        logTx({ label: spec.label, hash: h, status: 'pend', detail: 'submitted — waiting for confirmation' });
+      },
+    });
+    rec.status = 'confirmed';
+    rec.hash = hash;
+    rec.updatedAt = Date.now();
+    save();
+    logTx({ label: spec.label, hash, status: 'ok' });
+    return { hash, value: returnValue, recovered: false, idemKey: rec.key };
+  } catch (e) {
+    if (e instanceof InvokeError && e.hash && !rec.hash) rec.hash = e.hash;
+    rec.status = e instanceof InvokeError && !e.ambiguous ? 'failed' : 'unknown';
+    rec.updatedAt = Date.now();
+    save();
+    logTx({
+      label: spec.label, hash: rec.hash, status: 'err',
+      detail: rec.status === 'unknown'
+        ? `${String(e)} — outcome unknown; retry will check the chain before re-sending`
+        : String(e),
+    });
+    // Ambiguous but we have a hash: one immediate chain check — if it
+    // actually landed, report success instead of an error.
+    if (rec.status === 'unknown' && rec.hash) {
+      try {
+        const tx = await checkTx(rec.hash);
+        if (tx.status === 'SUCCESS') {
+          rec.status = 'confirmed';
+          rec.updatedAt = Date.now();
+          save();
+          logTx({ label: spec.label, hash: rec.hash, status: 'ok', detail: 'confirmed on re-check after ambiguous failure' });
+          return { hash: rec.hash, value: tx.returnValue, recovered: true, idemKey: rec.key };
+        }
+        if (tx.status === 'FAILED') { rec.status = 'failed'; save(); }
+      } catch { /* stay unknown — retry resolves it */ }
+    }
+    throw e;
+  }
 }
 
 /** Pull a challenge back from chain and merge it into local state. */
@@ -382,11 +647,38 @@ async function startDemo(): Promise<void> {
       demoStep = `Registering juror ${registeredCount + 1}/${jurors.length}: ${juror.label} (bond ${juror.stakeXlm} XLM)…`;
       render();
       try {
-        await runTx(
-          `register_verifier(${juror.label}, pool #${state.poolId}, ${juror.stakeXlm} XLM, ${juror.kind === 1 ? 'AI' : 'human'})`,
-          () => chain.registerVerifier(keypairOf(juror), poolIdBigInt(), xlmToStroops(juror.stakeXlm), juror.kind),
-          () => undefined,
-        );
+        // Idempotency: re-registering TOPS UP the bond on-chain (double
+        // charge), so ask the chain first — a previous attempt may have
+        // landed even if this browser never saw the confirmation.
+        const alreadyRegistered = async (): Promise<ChainCheck> => {
+          try {
+            await chain.getVerifier(juror.publicKey, poolIdBigInt(), juror.publicKey);
+            return { done: true };
+          } catch (e) {
+            if (simErrorIs(e, 19, 'VerifierNotFound')) return { done: false };
+            throw e; // couldn't tell — caller decides
+          }
+        };
+        if (deployed()) {
+          const pre = await alreadyRegistered().catch(() => ({ done: false } as ChainCheck));
+          if (pre.done) {
+            juror.registered = true;
+            registeredCount += 1;
+            save();
+            logTx({ label: `register_verifier(${juror.label})`, status: 'ok', detail: 'already registered on-chain — synced, bond NOT paid again' });
+            continue;
+          }
+        }
+        const res = await runIdempotentTx({
+          op: 'register_verifier',
+          target: `pool:${state.poolId}:juror:${juror.publicKey}`,
+          fingerprint: `bond=${juror.stakeXlm} kind=${juror.kind}`,
+          label: `register_verifier(${juror.label}, pool #${state.poolId}, ${juror.stakeXlm} XLM, ${juror.kind === 1 ? 'AI' : 'human'})`,
+          checkOnChain: alreadyRegistered,
+          send: (opts) => chain.registerVerifier(keypairOf(juror), poolIdBigInt(), xlmToStroops(juror.stakeXlm), juror.kind, opts),
+          simulate: () => undefined,
+        });
+        markIdemSynced(res.idemKey);
       } catch (e) {
         logTx({ label: `register_verifier(${juror.label})`, status: 'err', detail: String(e) });
         demoStep = '';
@@ -436,6 +728,7 @@ function resetDemo(): void {
 
 /** Returns true only when the challenge actually went live. */
 async function createChallenge(opts?: { goal: string; stake: number; fee: number; durationSecs: number; beneficiary?: string }): Promise<boolean> {
+  if (busy) return false; // double-click / double-submit guard (buttons also disable)
   const me = challengerAccount();
   if (!me || !demoReady()) {
     toast('Finish demo setup first (Start demo / Retry) — all accounts must be funded and jurors registered.', true);
@@ -470,15 +763,73 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
   busy = 'create';
   render();
   try {
-    const { value } = await runTx(
-      `create_challenge(“${goal.slice(0, 42)}”, pool #${state.poolId}, stake ${stake} XLM, fee ${fee} XLM)`,
-      () => chain.createChallenge(
+    // Idempotency: create_challenge has NO on-chain replay guard — a blind
+    // retry after an ambiguous failure locks stake+fee a second time. The
+    // record stores a challenge_count baseline; a retry scans challenges
+    // created after it for this exact challenger+pool+goal+stake+beneficiary
+    // and syncs that one instead of re-sending.
+    const res = await runIdempotentTx({
+      op: 'create_challenge',
+      target: `challenger:${me.publicKey}`,
+      fingerprint: `goal=${goal} stake=${stake} fee=${fee} beneficiary=${beneficiary} pool=${state.poolId}`,
+      label: `create_challenge(“${goal.slice(0, 42)}”, pool #${state.poolId}, stake ${stake} XLM, fee ${fee} XLM)`,
+      meta: {
+        goal, beneficiary, poolId: state.poolId ?? '',
+        stakeStroops: xlmToStroops(stake).toString(), feeStroops: xlmToStroops(fee).toString(),
+      },
+      prepareMeta: async () => {
+        const baseline = Number(await chain.challengeCount(me.publicKey) as bigint);
+        return {
+          goal, beneficiary, poolId: state.poolId ?? '',
+          stakeStroops: xlmToStroops(stake).toString(), feeStroops: xlmToStroops(fee).toString(),
+          baselineCount: baseline,
+        };
+      },
+      checkOnChain: async (rec) => {
+        const count = Number(await chain.challengeCount(me.publicKey) as bigint);
+        const baseline = Number(rec.meta?.baselineCount);
+        const from = Number.isFinite(baseline) ? baseline + 1 : Math.max(1, count - 19);
+        for (let cid = count; cid >= from; cid--) {
+          let raw: Record<string, unknown>;
+          try {
+            raw = (await chain.getChallenge(me.publicKey, cid)) as Record<string, unknown>;
+          } catch { continue; }
+          if (
+            String(raw.challenger) === me.publicKey &&
+            String(raw.pool_id) === String(rec.meta?.poolId ?? state.poolId) &&
+            String(raw.goal) === String(rec.meta?.goal ?? goal) &&
+            String(raw.beneficiary) === String(rec.meta?.beneficiary ?? beneficiary) &&
+            String(raw.stake) === String(rec.meta?.stakeStroops ?? xlmToStroops(stake))
+          ) {
+            return { done: true, value: BigInt(cid) };
+          }
+        }
+        return { done: false };
+      },
+      send: (opts) => chain.createChallenge(
         keypairOf(me), beneficiary, poolIdBigInt(), goal,
         xlmToStroops(stake), xlmToStroops(fee),
-        durationSecs, APPEAL_WINDOW_SECS, VOTE_WINDOW_SECS,
+        durationSecs, APPEAL_WINDOW_SECS, VOTE_WINDOW_SECS, opts,
       ),
-      () => state.nextLocalId,
-    );
+      simulate: () => state.nextLocalId,
+    });
+    const { value } = res;
+    if (deployed() && (value === undefined || !Number.isFinite(Number(value as bigint)))) {
+      // Landed on-chain but we couldn't recover the challenge id yet.
+      // The confirmed-unsynced record blocks any re-send; retry syncs it.
+      throw new IdemPendingError(
+        'Your challenge landed on-chain but its id couldn’t be read back yet — ' +
+        'not re-sending, so no second stake. Hit Lock my stake again to sync it.');
+    }
+    // Recovered attempt whose id we already synced locally: don't duplicate.
+    if (res.recovered && deployed() && value !== undefined &&
+        state.challenges.some((c) => c.id === Number(value as bigint) && !c.example)) {
+      state.activeChallengeId = Number(value as bigint);
+      markIdemSynced(res.idemKey);
+      save();
+      toast(`Challenge #${state.activeChallengeId} was already live on-chain — no second stake taken.`);
+      return true;
+    }
     const id = deployed() ? Number(value as bigint) : state.nextLocalId++;
     const ch: Challenge = {
       id, challenger: me.publicKey, challengerLabel: 'You', beneficiary,
@@ -495,7 +846,10 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
     state.activeChallengeId = id;
     save();
     await refreshFromChain(ch); // on-chain: pick up the system-issued code
-    toast(`Challenge #${id} live. Your proof code is ${ch.code} — show it in your proof!`);
+    markIdemSynced(res.idemKey);
+    toast(res.recovered
+      ? `Challenge #${id} recovered — it had already landed on-chain, no second stake taken. Proof code ${ch.code}.`
+      : `Challenge #${id} live. Your proof code is ${ch.code} — show it in your proof!`);
     return true;
   } catch (e) {
     logTx({ label: 'create_challenge', status: 'err', detail: String(e) });
@@ -513,6 +867,7 @@ function randomCode(): string {
 }
 
 async function submitProof(ch: Challenge): Promise<void> {
+  if (busy) return;
   const me = challengerAccount();
   if (!me) return;
   const uri = form.proofUri.trim();
@@ -521,17 +876,25 @@ async function submitProof(ch: Challenge): Promise<void> {
   render();
   try {
     const proofHash = await sha256Hex(uri);
-    await runTx(
-      `submit_proof(#${ch.id}, sha256=${proofHash.slice(0, 12)}…)`,
-      () => chain.submitProof(keypairOf(me), ch.id, proofHash, uri, ch.code),
-      () => undefined,
-    );
+    const res = await runIdempotentTx({
+      op: 'submit_proof', target: `challenge:${ch.id}`,
+      fingerprint: `uri=${uri}`,
+      label: `submit_proof(#${ch.id}, sha256=${proofHash.slice(0, 12)}…)`,
+      checkOnChain: async () => {
+        const raw = (await chain.getChallenge(me.publicKey, ch.id)) as Record<string, unknown>;
+        // Status past Open means a proof is already anchored on-chain.
+        return Number(raw.status) >= 1 ? { done: true } : { done: false };
+      },
+      send: (opts) => chain.submitProof(keypairOf(me), ch.id, proofHash, uri, ch.code, opts),
+      simulate: () => undefined,
+    });
     ch.proofUri = uri;
     ch.proofHash = proofHash;
     ch.proofText = form.proofCaption.trim();
-    ch.status = 1;
+    if (ch.status < 1) ch.status = 1;
     save();
-    await refreshFromChain(ch);
+    await refreshFromChain(ch); // recovered: chain's proof_uri/hash win
+    markIdemSynced(res.idemKey);
     toast('Proof anchored. Hash is on record — now summon the jury.');
   } catch (e) {
     logTx({ label: 'submit_proof', status: 'err', detail: String(e) });
@@ -543,16 +906,27 @@ async function submitProof(ch: Challenge): Promise<void> {
 }
 
 async function assignJury(ch: Challenge): Promise<void> {
+  if (busy) return;
   const me = challengerAccount();
   if (!me) return;
   busy = 'jury';
   render();
   try {
-    const { value } = await runTx(
-      `assign_jury(#${ch.id}) — random draw from the pool`,
-      () => chain.assignJury(keypairOf(me), ch.id),
-      () => shuffle(jurorAccounts().filter((j) => j.publicKey !== ch.beneficiary).map((j) => j.publicKey)).slice(0, 3),
-    );
+    const res = await runIdempotentTx({
+      op: 'assign_jury', target: `challenge:${ch.id}:round:${ch.round}`,
+      fingerprint: `challenge=${ch.id}`,
+      label: `assign_jury(#${ch.id}) — random draw from the pool`,
+      checkOnChain: async () => {
+        const raw = (await chain.getChallenge(me.publicKey, ch.id)) as Record<string, unknown>;
+        const jury = Array.isArray(raw.jury) ? raw.jury.map(String) : [];
+        return Number(raw.status) >= 2 && jury.length
+          ? { done: true, value: jury }
+          : { done: false };
+      },
+      send: (opts) => chain.assignJury(keypairOf(me), ch.id, opts),
+      simulate: () => shuffle(jurorAccounts().filter((j) => j.publicKey !== ch.beneficiary).map((j) => j.publicKey)).slice(0, 3),
+    });
+    const { value } = res;
     ch.jury = Array.isArray(value) && value.length ? (value as string[]).map(String) : ch.jury;
     ch.status = 2;
     // Local estimate; refreshFromChain overwrites with on-chain vote_deadline when present.
@@ -561,6 +935,7 @@ async function assignJury(ch: Challenge): Promise<void> {
     if (!ch.jury.includes(state.actingJuror)) state.actingJuror = ch.jury[0] ?? '';
     save();
     await refreshFromChain(ch);
+    markIdemSynced(res.idemKey);
     const names = ch.jury.map(labelFor).join(', ');
     toast(`Jury drawn: ${names}. Switch to Juror view to vote.`);
   } catch (e) {
@@ -584,15 +959,48 @@ function shuffle<T>(arr: T[]): T[] {
 async function commitVote(ch: Challenge, jurorKey: string, vote: boolean): Promise<void> {
   const juror = accountByKey(jurorKey);
   if (!juror) { toast('That juror is not one of the demo accounts.', true); return; }
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const commitHash = await commitHashHex(vote, salt, jurorKey, ch.id);
-  await runTx(
-    `commit_vote(${juror.label}, #${ch.id}) — blind, hash only`,
-    () => chain.commitVote(keypairOf(juror), ch.id, commitHash),
-    () => undefined,
-  );
-  ch.votes[jurorKey] = { commitHash, saltHex: bytesToHex(salt), vote, revealed: false };
+  const existing = ch.votes[jurorKey];
+  if (existing?.commitHash && !existing.pending) return; // already committed — idempotent no-op
+  // Persist salt+hash BEFORE sending. A retry after an ambiguous failure
+  // must reuse this exact commitment: a fresh salt would revert with
+  // AlreadyCommitted on-chain and could never be revealed.
+  let rec = existing;
+  if (!rec?.commitHash || !rec.saltHex) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    rec = {
+      commitHash: await commitHashHex(vote, salt, jurorKey, ch.id),
+      saltHex: bytesToHex(salt), vote, revealed: false, pending: true,
+    };
+    ch.votes[jurorKey] = rec;
+    save();
+  } else {
+    rec.pending = true;
+    save();
+  }
+  const commitHash = rec.commitHash as string;
+  const res = await runIdempotentTx({
+    op: 'commit_vote', target: `challenge:${ch.id}:round:${ch.round}:juror:${jurorKey}`,
+    fingerprint: `commit=${commitHash}`,
+    label: `commit_vote(${juror.label}, #${ch.id}) — blind, hash only`,
+    checkOnChain: async () => {
+      // No commits view on-chain; simulate the same commit — the contract
+      // itself tells us if this juror already committed (error #11).
+      try {
+        await readContract('commit_vote',
+          [argAddress(jurorKey), argU64(ch.id), argBytes(hexToBytes(commitHash))], jurorKey);
+        return { done: false }; // simulation passes = not committed yet
+      } catch (e) {
+        if (simErrorIs(e, 11, 'AlreadyCommitted')) return { done: true };
+        if (looksLikeContractError(e)) return { done: false }; // e.g. deadline — resend will surface it
+        throw e; // network/RPC — couldn't tell, block resend
+      }
+    },
+    send: (opts) => chain.commitVote(keypairOf(juror), ch.id, commitHash, opts),
+    simulate: () => undefined,
+  });
+  rec.pending = false;
   save();
+  markIdemSynced(res.idemKey);
 }
 
 async function revealVote(ch: Challenge, jurorKey: string): Promise<void> {
@@ -602,15 +1010,35 @@ async function revealVote(ch: Challenge, jurorKey: string): Promise<void> {
     toast('No local commit record for that juror (salt lives in this browser).', true);
     return;
   }
-  await runTx(
-    `reveal_vote(${juror.label}, #${ch.id}) → ${rec.vote ? 'PASS' : 'FAIL'}`,
-    () => chain.revealVote(keypairOf(juror), ch.id, rec.vote as boolean, hexToBytes(rec.saltHex as string)),
-    () => undefined,
-  );
+  const res = await runIdempotentTx({
+    op: 'reveal_vote', target: `challenge:${ch.id}:round:${ch.round}:juror:${jurorKey}`,
+    fingerprint: `vote=${rec.vote ? 'pass' : 'fail'}`,
+    label: `reveal_vote(${juror.label}, #${ch.id}) → ${rec.vote ? 'PASS' : 'FAIL'}`,
+    checkOnChain: async () => {
+      try {
+        await readContract('reveal_vote',
+          [argAddress(jurorKey), argU64(ch.id), argBool(rec.vote as boolean), argBytes(hexToBytes(rec.saltHex as string))],
+          jurorKey);
+        return { done: false };
+      } catch (e) {
+        if (simErrorIs(e, 14, 'AlreadyRevealed')) return { done: true };
+        if (simErrorIs(e, 5, 'WrongStatus')) {
+          // Decided/settled already — this reveal is moot; sync from chain.
+          const raw = (await chain.getChallenge(jurorKey, ch.id)) as Record<string, unknown>;
+          return Number(raw.status) >= 3 ? { done: true } : { done: false };
+        }
+        if (looksLikeContractError(e)) return { done: false };
+        throw e;
+      }
+    },
+    send: (opts) => chain.revealVote(keypairOf(juror), ch.id, rec.vote as boolean, hexToBytes(rec.saltHex as string), opts),
+    simulate: () => undefined,
+  });
   rec.revealed = true;
   maybeDecide(ch);
   save();
   await refreshFromChain(ch);
+  markIdemSynced(res.idemKey);
 }
 
 function maybeDecide(ch: Challenge): void {
@@ -633,16 +1061,23 @@ function loserAccount(ch: Challenge): Account | undefined {
 }
 
 async function settle(ch: Challenge): Promise<void> {
+  if (busy) return;
   const me = challengerAccount();
   if (!me || ch.status >= 4) return;
   busy = 'settle';
   render();
   try {
-    await runTx(
-      `settle(#${ch.id})`,
-      () => chain.settle(keypairOf(me), ch.id),
-      () => undefined,
-    );
+    const res = await runIdempotentTx({
+      op: 'settle', target: `challenge:${ch.id}:round:${ch.round}`,
+      fingerprint: `challenge=${ch.id}`,
+      label: `settle(#${ch.id})`,
+      checkOnChain: async () => {
+        const raw = (await chain.getChallenge(me.publicKey, ch.id)) as Record<string, unknown>;
+        return Number(raw.status) >= 4 ? { done: true } : { done: false };
+      },
+      send: (opts) => chain.settle(keypairOf(me), ch.id, opts),
+      simulate: () => undefined,
+    });
     if (ch.status === 0 && Date.now() > ch.deadline) {
       ch.status = 5; // ExpiredPaid — no proof, stake goes to beneficiary
       ch.outcome = 2;
@@ -659,6 +1094,7 @@ async function settle(ch: Challenge): Promise<void> {
     }
     save();
     await refreshFromChain(ch);
+    markIdemSynced(res.idemKey);
     // Reputation (contract rules): starts at 0, +1 with the majority, −2 against it.
     if (ch.jury.length && ch.outcome) {
       for (const key of ch.jury) {
@@ -684,6 +1120,7 @@ async function settle(ch: Challenge): Promise<void> {
 }
 
 async function appeal(ch: Challenge): Promise<void> {
+  if (busy) return;
   // Only the losing side may appeal, and only an account this browser holds
   // the key for can actually sign it in the demo.
   const appellant = loserAccount(ch);
@@ -700,11 +1137,22 @@ async function appeal(ch: Challenge): Promise<void> {
   busy = 'appeal';
   render();
   try {
-    await runTx(
-      `appeal(#${ch.id} by ${appellant.label}, bond ${ch.feeXlm} XLM) — fresh jury, round ${ch.round + 1}`,
-      () => chain.appeal(keypairOf(appellant), ch.id, xlmToStroops(ch.feeXlm)),
-      () => undefined,
-    );
+    const fromRound = ch.round;
+    const res = await runIdempotentTx({
+      op: 'appeal', target: `challenge:${ch.id}:round:${fromRound}`,
+      fingerprint: `appellant=${appellant.publicKey} fee=${ch.feeXlm}`,
+      label: `appeal(#${ch.id} by ${appellant.label}, bond ${ch.feeXlm} XLM) — fresh jury, round ${ch.round + 1}`,
+      meta: { fromRound },
+      checkOnChain: async (rec) => {
+        const raw = (await chain.getChallenge(appellant.publicKey, ch.id)) as Record<string, unknown>;
+        const jury = Array.isArray(raw.jury) ? raw.jury.map(String) : [];
+        return Number(raw.round) > Number(rec.meta?.fromRound ?? fromRound)
+          ? { done: true, value: jury }
+          : { done: false };
+      },
+      send: (opts) => chain.appeal(keypairOf(appellant), ch.id, xlmToStroops(ch.feeXlm), opts),
+      simulate: () => undefined,
+    });
     ch.round += 1;
     ch.votes = {};
     ch.outcome = 0;
@@ -715,6 +1163,7 @@ async function appeal(ch: Challenge): Promise<void> {
     state.actingJuror = ch.jury[0] ?? '';
     save();
     await refreshFromChain(ch);
+    markIdemSynced(res.idemKey);
     toast(`Appeal accepted. Round ${ch.round} — a new jury is drawn.`);
   } catch (e) {
     logTx({ label: 'appeal', status: 'err', detail: String(e) });
@@ -727,11 +1176,12 @@ async function appeal(ch: Challenge): Promise<void> {
 
 /** Demo autopilot: remaining jurors commit. The AI juror is rule-based (see below). */
 async function autoCommit(ch: Challenge): Promise<void> {
+  if (busy) return;
   busy = 'autocommit';
   render();
   try {
     for (const key of ch.jury) {
-      if (ch.votes[key]?.commitHash) continue;
+      if (ch.votes[key]?.commitHash && !ch.votes[key]?.pending) continue;
       const juror = accountByKey(key);
       let vote: boolean;
       if (juror?.kind === 1) {
@@ -763,6 +1213,7 @@ async function autoCommit(ch: Challenge): Promise<void> {
 }
 
 async function autoReveal(ch: Challenge): Promise<void> {
+  if (busy) return;
   busy = 'autoreveal';
   render();
   try {
@@ -783,6 +1234,169 @@ async function autoReveal(ch: Challenge): Promise<void> {
     busy = '';
     render();
   }
+}
+
+
+// ---------------------------------------------------------------------------
+// 30-second replay — real historical testnet transactions, zero chain calls.
+// Data hardcoded from deployments/testnet.json (challenge #1 pass 2-1 with
+// code NQJ6, challenge #2 timeout payout). Judges who don't want to wait
+// for Friendbot + registrations can watch the whole loop land, hash by
+// hash, and click through to stellar.expert. It cannot fail: no wallet,
+// no RPC, no simulation — just the receipts.
+// ---------------------------------------------------------------------------
+
+interface ReplayStep {
+  icon: string;
+  kicker: string;
+  title: string;
+  body: string;
+  chips: string[];
+  color: string;
+  txs: { label: string; hash: string }[];
+}
+
+const REPLAY_STEPS: ReplayStep[] = [
+  {
+    icon: '🔥', kicker: 'Challenge #1 · Stake it', color: 'var(--lime)',
+    title: 'Stake locked, code issued',
+    body: 'The challenger locks stake + verification fee in the contract. The on-chain goal was “Post an AI video every day for 7 days — day 1 proof”: one challenge judges exactly one proof (day 1), never the whole week. The contract issues the fresh proof code NQJ6.',
+    chips: ['goal: day-1 proof', 'proof code: NQJ6', 'escrow: contract'],
+    txs: [{ label: 'create_challenge #1', hash: '0cf70cf0839ffd5aa796c9aea246aab8601f038849babd940b6add743ce6a502' }],
+  },
+  {
+    icon: '📸', kicker: 'Challenge #1 · Prove it', color: 'var(--cyan)',
+    title: 'Proof anchored on-chain',
+    body: 'The proof link is submitted with code NQJ6 shown in it, and the sha256 hash of the link is anchored in the contract — it can’t be swapped for a better take later.',
+    chips: ['code in proof: NQJ6', 'sha256 anchored'],
+    txs: [{ label: 'submit_proof #1', hash: '6fa50572e904763cc6c4db8b7665fd6e4d2bb02edd68b261769cea51f847c172' }],
+  },
+  {
+    icon: '🎲', kicker: 'Challenge #1 · Face the jury', color: 'var(--pink)',
+    title: 'Random jury drawn',
+    body: '3 jurors are drawn at random on-chain from the bonded pool — including SENTINEL-7, the rule-based AI agent bonding 50 XLM alongside humans bonding 20. Challenger and beneficiary are always excluded.',
+    chips: ['3 of 8 drawn', 'humans + AI agent', 'parties excluded'],
+    txs: [{ label: 'assign_jury #1', hash: '653f2aaaf87975e839cd2e0b57eeaf6be2dcc96ebe84366b0aee8246c3cddc97' }],
+  },
+  {
+    icon: '🔒', kicker: 'Challenge #1 · Blind vote', color: 'var(--paper2)',
+    title: 'Three blind commits',
+    body: 'Each juror posts only sha256(vote ‖ salt ‖ their address ‖ challenge id). Nobody can see, copy, or herd behind another juror’s vote — the hash is bound to the juror, so a copied commitment can’t be revealed by anyone else.',
+    chips: ['commit–reveal', 'no copying', 'no herding'],
+    txs: [
+      { label: 'commit_vote · juror 1', hash: '4f4885849bedcbcdf210df2b07126da7f83ab8bd9d51634f7aa8ee3d6eb712b0' },
+      { label: 'commit_vote · juror 2', hash: 'ea4d3897aa9c9a301a9cdcd1760d2087747dec421df797c8519f402279d1d93e' },
+      { label: 'commit_vote · juror 3', hash: 'f88da14cba246505885a80ece94ec4cc0c95b4d6ed7159f02a7aa724319ae552' },
+    ],
+  },
+  {
+    icon: '🔓', kicker: 'Challenge #1 · Reveal', color: '#d9d0ff',
+    title: 'Revealed: 2–1 PASS',
+    body: 'All three jurors reveal vote + salt; the contract recomputes each hash and counts. Two PASS, one FAIL — 2 of 3 decides, the proof stands.',
+    chips: ['2 PASS · 1 FAIL', 'majority decides'],
+    txs: [
+      { label: 'reveal_vote · juror 1', hash: '818ba07ae0c9f1158d005ce9ae9fd8a7fa7b887f989e5320833dfd64ab5514d3' },
+      { label: 'reveal_vote · juror 2', hash: '18ee1f0bbf221878e843745c6062e0aba9df98da98bd689683acc178c812e0e0' },
+      { label: 'reveal_vote · juror 3', hash: 'ec33e59fb62efdc432daa25f01c08418e8c547320944dd74e752ad164973faf9' },
+    ],
+  },
+  {
+    icon: '🏁', kicker: 'Challenge #1 · Settle', color: 'var(--lime)',
+    title: 'Stake back. Word kept.',
+    body: 'After the appeal window, settle returns the stake to the challenger and splits the verification fee only among the majority jurors. Minority jurors get none of it and lose reputation.',
+    chips: ['stake → challenger', 'fee → majority only'],
+    txs: [{ label: 'settle #1', hash: '7cc3b9f54651d6c843da77db3c17b3eaeaaba66104681790112b684d6701a6ce' }],
+  },
+  {
+    icon: '⏰', kicker: 'Challenge #2 · The flake', color: 'var(--paper2)',
+    title: 'No proof. Deadline passes.',
+    body: 'Challenge #2 is created the same way — then nothing. No proof link, no code, silence. The deadline runs out with the stake still in escrow.',
+    chips: ['proof: none', 'deadline: missed'],
+    txs: [{ label: 'create_challenge #2', hash: 'ba7c4570d330f227593290ab7e2b950364865a5b4963ba171cc42e8ce6924f11' }],
+  },
+  {
+    icon: '💸', kicker: 'Challenge #2 · Pay', color: '#ffb3a3',
+    title: 'Beneficiary gets paid',
+    body: 'Anyone can settle an expired challenge — the stake pays the beneficiary automatically. No chasing, no excuses. Keep your word, or pay. Now try it live with your own promise.',
+    chips: ['stake → beneficiary', 'automatic payout'],
+    txs: [{ label: 'settle #2 (expired)', hash: '4c0c4c1cfa786e31e2a4612257140cd0f8839fbd9b458df5803d03d6810df0e1' }],
+  },
+];
+
+const REPLAY_STEP_MS = 3750; // 8 steps ≈ 30 seconds
+let replayStep = 0;
+let replayPlaying = false;
+let replayTimer: number | undefined;
+
+function replayStageHtml(): string {
+  const step = REPLAY_STEPS[replayStep];
+  const last = replayStep === REPLAY_STEPS.length - 1;
+  return `
+  <div class="replay-stage" style="background:${step.color}">
+    <div class="replay-icon">${step.icon}</div>
+    <div class="replay-copy">
+      <div class="replay-kicker">${esc(step.kicker)} · step ${replayStep + 1}/${REPLAY_STEPS.length}</div>
+      <div class="replay-title">${esc(step.title)}</div>
+      <p>${esc(step.body)}</p>
+      <div class="replay-chips">${step.chips.map((c) => `<span>${esc(c)}</span>`).join('')}</div>
+      <div class="replay-txs">${step.txs.map((t) => `
+        <a href="${explorerTxUrl(t.hash)}" target="_blank" rel="noopener" title="${esc(t.hash)}">
+          ✓ ${esc(t.label)} · <span class="mono">${esc(t.hash.slice(0, 12))}…${esc(t.hash.slice(-6))}</span> ↗</a>`).join('')}
+      </div>
+    </div>
+  </div>
+  <div class="replay-progress"><div style="width:${((replayStep + 1) / REPLAY_STEPS.length) * 100}%"></div></div>
+  <div class="replay-controls">
+    <button class="btn small" data-action="replay-prev" ${replayStep === 0 ? 'disabled' : ''}>⏮ Prev</button>
+    <button class="btn small coral" data-action="replay-toggle">${replayPlaying ? '⏸ Pause' : last ? '↻ Watch again' : '▶ Play'}</button>
+    <button class="btn small" data-action="replay-next" ${last ? 'disabled' : ''}>Next ⏭</button>
+    <button class="btn small" data-action="replay-restart">↻ Restart</button>
+    <span class="replay-dots">${REPLAY_STEPS.map((_, i) =>
+      `<button class="replay-dot ${i === replayStep ? 'now' : i < replayStep ? 'done' : ''}" data-action="replay-goto" data-step="${i}" aria-label="Go to replay step ${i + 1}"></button>`).join('')}</span>
+    ${last ? `<button class="btn small lime" data-action="start-demo" ${busy ? 'disabled' : ''}>▶ Try it live</button>` : ''}
+  </div>`;
+}
+
+function replayHtml(): string {
+  return `<section class="card replay" id="replay">
+    <span class="tag coral">30-second replay · real receipts</span>
+    <h2>Watch it happen — twice.</h2>
+    <p class="sub">A replay of two <b>real Stellar testnet challenges</b>: #1 kept its word (2–1 PASS, code NQJ6),
+    #2 flaked and paid out on timeout. Every step links to the actual transaction on stellar.expert.
+    No wallet, no chain calls, nothing to fail — then <b>Try it live</b> below with your own promise.</p>
+    <div id="replay-stage">${replayStageHtml()}</div>
+  </section>`;
+}
+
+/** Patch only the replay stage — never clobber the live demo / form focus. */
+function paintReplay(): void {
+  const el = document.getElementById('replay-stage');
+  if (el) el.innerHTML = replayStageHtml();
+}
+
+function stopReplay(): void {
+  replayPlaying = false;
+  window.clearInterval(replayTimer);
+  replayTimer = undefined;
+}
+
+function setReplay(step: number, playing: boolean): void {
+  replayStep = Math.max(0, Math.min(REPLAY_STEPS.length - 1, step));
+  replayPlaying = playing;
+  window.clearInterval(replayTimer);
+  replayTimer = undefined;
+  if (replayPlaying) {
+    replayTimer = window.setInterval(() => {
+      if (replayStep >= REPLAY_STEPS.length - 1) {
+        stopReplay();
+      } else {
+        replayStep += 1;
+        if (replayStep >= REPLAY_STEPS.length - 1) stopReplay();
+      }
+      paintReplay();
+    }, REPLAY_STEP_MS);
+  }
+  paintReplay();
 }
 
 // ---------------------------------------------------------------------------
@@ -808,7 +1422,7 @@ function stepperHtml(ch: Challenge | undefined): string {
     if (ch.status >= 4) current = 6;
     else if (ch.status === 3) current = 5;
     else if (ch.status === 2) {
-      const committed = ch.jury.filter((k) => ch.votes[k]?.commitHash).length;
+      const committed = ch.jury.filter((k) => ch.votes[k]?.commitHash && !ch.votes[k]?.pending).length;
       const revealed = ch.jury.filter((k) => ch.votes[k]?.revealed).length;
       current = revealed > 0 || (ch.jury.length > 0 && committed === ch.jury.length) ? 4 : 3;
     } else if (ch.status === 1) current = 2;
@@ -832,6 +1446,9 @@ function jurorCardHtml(ch: Challenge, key: string): string {
     cls = rec.vote ? 'revealed-pass' : 'revealed-fail';
     stateText = rec.vote ? '✅ voted PASS' : '❌ voted FAIL';
     stamp = `<span class="stamp ${rec.vote ? 'pass' : 'fail'}">${rec.vote ? 'Pass' : 'Fail'}</span>`;
+  } else if (rec?.commitHash && rec.pending) {
+    cls = 'committed';
+    stateText = '⏳ commit unconfirmed — retry is safe';
   } else if (rec?.commitHash) {
     cls = 'committed';
     stateText = '🔒 committed (blind)';
@@ -887,7 +1504,7 @@ function activeChallengeHtml(): string {
   }
   const now = Date.now();
   const expired = now > ch.deadline;
-  const committed = ch.jury.filter((k) => ch.votes[k]?.commitHash).length;
+  const committed = ch.jury.filter((k) => ch.votes[k]?.commitHash && !ch.votes[k]?.pending).length;
   const revealed = ch.jury.filter((k) => ch.votes[k]?.revealed).length;
   const acting = state.actingJuror;
   const actingRec = acting ? ch.votes[acting] : undefined;
@@ -899,15 +1516,15 @@ function activeChallengeHtml(): string {
   } else if (ch.status === 0 && !expired) {
     actionHtml = `
       <div class="code-box">
-        <div class="label">Your daily proof code · 今日验证码</div>
+        <div class="label">Your proof code · 本次验证码</div>
         <div class="code">${esc(ch.code)}</div>
         <div class="why">Show this code <b>inside</b> your proof — hold it up in the video, put it in the caption,
         write it on the whiteboard. It proves the proof is fresh, not recycled.</div>
       </div>
       <label for="proofUri">Proof link (video / post / photo URL)</label>
-      <input id="proofUri" data-field="proofUri" type="url" placeholder="https://… your day-7 video, gym selfie, commit, anything" value="${esc(form.proofUri)}" />
+      <input id="proofUri" data-field="proofUri" type="url" placeholder="https://… today’s video, gym selfie, commit, anything" value="${esc(form.proofUri)}" />
       <label for="proofCaption">Proof caption / text (put the code here — the rule-based AI juror checks this text; it cannot see inside a video or photo)</label>
-      <input id="proofCaption" data-field="proofCaption" type="text" placeholder="Day 7 done! ${esc(ch.code)}" value="${esc(form.proofCaption)}" />
+      <input id="proofCaption" data-field="proofCaption" type="text" placeholder="Done today! ${esc(ch.code)}" value="${esc(form.proofCaption)}" />
       <p class="hint" id="caption-check">${form.proofCaption
         ? captionHasCode ? '✅ Code found in the proof text — the rule-based AI juror can verify that.' : `⚠️ Code ${esc(ch.code)} is not in the proof text yet — the AI juror will vote fail without it.`
         : 'The sha256 hash of your proof link gets anchored on-chain, so it can’t be swapped later. Add the code to the caption so the AI juror can check it.'}</p>
@@ -946,11 +1563,14 @@ function activeChallengeHtml(): string {
         </select>
         ${!actingRec?.commitHash ? `
           <div class="vote-row">
-            <button class="vote-btn pass ${pendingVote === true ? 'picked' : ''}" data-action="pick-vote" data-vote="pass">✅ Pass<small>Proof is real. Stake goes back.</small></button>
-            <button class="vote-btn fail ${pendingVote === false ? 'picked' : ''}" data-action="pick-vote" data-vote="fail">❌ Fail<small>Not convinced. Beneficiary gets paid.</small></button>
+            <button class="vote-btn pass ${pendingVote === true ? 'picked' : ''}" data-action="pick-vote" data-vote="pass" ${busy ? 'disabled' : ''}>✅ Pass<small>Proof is real. Stake goes back.</small></button>
+            <button class="vote-btn fail ${pendingVote === false ? 'picked' : ''}" data-action="pick-vote" data-vote="fail" ${busy ? 'disabled' : ''}>❌ Fail<small>Not convinced. Beneficiary gets paid.</small></button>
           </div>
           <button class="btn ink" data-action="commit" ${busy || pendingVote === null ? 'disabled' : ''}>🔒 Commit vote (blind)</button>
           <p class="hint">Only sha256(vote ‖ salt ‖ your address ‖ challenge id) goes on-chain. Nobody — not even the other jurors — can see or copy your vote until reveal.</p>`
+        : actingRec.pending ? `
+          <p class="sub" style="margin-top:12px">⏳ ${esc(labelFor(acting))}’s commit didn’t confirm yet. Retry reuses the exact same blind commitment and checks the chain first — it can’t double-commit.</p>
+          <button class="btn ink" data-action="commit" ${busy ? 'disabled' : ''}>${busy === 'commit' ? '<span class="spin">◌</span> Checking chain…' : '🔒 Retry commit (same blind vote)'}</button>`
         : !actingRec.revealed ? `
           <p class="sub" style="margin-top:12px">🔒 ${esc(labelFor(acting))} has committed. ${allCommitted ? 'All in — reveal time!' : `Waiting for ${jurySize - committed} more commit(s) before reveal.`}</p>
           <button class="btn lime" data-action="reveal" ${busy || !allCommitted ? 'disabled' : ''}>🔓 Reveal my vote</button>`
@@ -1017,18 +1637,22 @@ function activeChallengeHtml(): string {
 
 function createCardHtml(): string {
   const ready = demoReady();
+  // One-shot goals only: one challenge = one proof = one verdict. A streak
+  // is a series of challenges (stake each day), never one challenge that
+  // pretends to verify seven days with a single proof.
   const presets = [
-    'Post an AI video every day for 7 days',
-    'Gym 5× this week — photo proof each time',
-    'Ship my side project before Sunday',
-    'No sugar for 14 days',
-    '连发7天AI视频，断更赔付',
+    'Post today’s AI video before 9pm — one proof, today',
+    'Gym session today — photo with the code',
+    'Ship my side project before Sunday — one demo link',
+    'No sugar today — fridge photo with the code',
+    '今天发一条AI视频，9点前交证明',
   ];
   return `<div class="card" id="create">
     <span class="tag lime">Step 1 · Stake it</span>
     <h2>Make a promise.<br/>Back it with XLM.</h2>
-    <p class="sub">Lock a <b>commitment stake</b> in the contract. Prove the goal to a random jury and it all comes back.
-    Flake, and your chosen beneficiary gets paid. Willpower, with receipts.</p>
+    <p class="sub">Lock a <b>commitment stake</b> in the contract on <b>one verifiable promise</b> — one challenge, one proof, one verdict.
+    Prove it to a random jury and it all comes back. Flake, and your chosen beneficiary gets paid.
+    Want a 7-day streak? Stake each day separately — today’s challenge only ever judges today’s proof.</p>
     <label for="goal">Your goal</label>
     <input id="goal" data-field="goal" type="text" value="${esc(form.goal)}" maxlength="120" />
     <div class="preset-row">${presets.map((p) => `<button class="preset" data-action="preset" data-goal="${esc(p)}">${esc(p)}</button>`).join('')}</div>
@@ -1064,7 +1688,7 @@ function accountsCardHtml(): string {
       <h2>One-click demo</h2>
       <p class="sub">We generate <b>1 challenger + 8 jurors</b> (7 humans bonding 20 XLM each, 1 AI agent bonding 50 XLM) right in your browser,
       fund all 9 accounts from Friendbot in parallel, and register the 8 jurors into <b>your own private jury pool</b> — nobody else's jurors can be drawn for your challenges. Judges: this is the whole setup.</p>
-      <button class="btn lime big" data-action="start-demo" ${busy ? 'disabled' : ''}>${busy === 'demo' ? `<span class="spin">◌</span> ${esc(demoStep || 'Setting up…')}` : '▶ Start demo'}</button>
+      <button class="btn lime big" data-action="start-demo" ${busy ? 'disabled' : ''}>${busy === 'demo' ? `<span class="spin">◌</span> ${esc(demoStep || 'Setting up…')}` : '▶ Try it live — start demo'}</button>
       ${demoStep ? `<p class="hint" style="margin-top:10px"><span class="spin">◌</span> ${esc(demoStep)}</p>` : ''}
       ${demoError ? `<p class="hint" style="margin-top:10px;color:var(--coral);font-weight:700">⚠️ ${esc(demoError)}</p>
       <button class="btn coral" data-action="start-demo" ${busy ? 'disabled' : ''} style="margin-top:8px">↻ Retry setup</button>` : ''}
@@ -1185,7 +1809,7 @@ function challengesHtml(): string {
 
 function howHtml(): string {
   const steps: [string, string, string][] = [
-    ['1', 'Stake it 🔥', 'Lock a commitment stake in the Soroban contract and name a beneficiary. Choose someone you really don’t want to pay.'],
+    ['1', 'Stake it 🔥', 'Lock a commitment stake in the Soroban contract on one verifiable promise — one challenge, one proof, one verdict — and name a beneficiary. Choose someone you really don’t want to pay. A 7-day streak means staking each day; no single proof can verify a whole week.'],
     ['2', 'Prove it 📸', 'The contract issues a fresh proof code. Show it inside your video / photo / post, submit the link — its sha256 hash is anchored on-chain.'],
     ['3', 'Face the jury 🎲', '3 jurors are drawn at random from your private pool of 8 (7 humans bonding 20 XLM, 1 AI agent bonding 50 XLM), all reputation-scored from 0.'],
     ['4', 'Blind vote 🔒', 'Commit–reveal: jurors first post sha256(vote ‖ salt ‖ their address ‖ challenge id), then reveal. No copying, no herding, no replaying someone else’s commit.'],
@@ -1200,7 +1824,7 @@ function howHtml(): string {
 function render(): void {
   const app = document.getElementById('app');
   if (!app) return;
-  const tickerItems = ['Proof or pay', 'Commitment stakes on Stellar', 'Humans + AI agents, one jury pool',
+  const tickerItems = ['Keep your word. Or pay.', 'Proof or Pay', 'Commitment stakes on Stellar', 'Humans + AI agents, one jury pool',
     'Commit–reveal blind voting', '2 of 3 decides', 'No proof? Beneficiary gets paid', '说到做到，做不到赔付'];
   const ticker = [...tickerItems, ...tickerItems].map((t) => `<span>${esc(t)}</span><span class="dot">✦</span>`).join('');
 
@@ -1216,26 +1840,29 @@ function render(): void {
       <button data-action="role" data-role="challenger" class="${state.role === 'challenger' ? 'active' : ''}">🙋 Challenger</button>
       <button data-action="role" data-role="juror" class="${state.role === 'juror' ? 'active' : ''}">⚖️ Juror</button>
     </div>
-    <button class="btn lime small" data-action="start-demo" ${busy ? 'disabled' : ''}>${busy === 'demo' ? `<span class="spin">◌</span> ${esc(demoStep || 'Setting up…')}` : demoReady() ? '▶ Demo ready' : demoError ? '↻ Retry setup' : '▶ Start demo'}</button>
+    <button class="btn lime small" data-action="start-demo" ${busy ? 'disabled' : ''}>${busy === 'demo' ? `<span class="spin">◌</span> ${esc(demoStep || 'Setting up…')}` : demoReady() ? '▶ Demo ready' : demoError ? '↻ Retry setup' : '▶ Try it live'}</button>
   </header>
 
   <section class="hero">
     <div class="sticker s1">2 of 3<br/>decides ⚖️</div>
     <div class="sticker s2">Humans + AI<br/>one jury pool 🤖</div>
-    <span class="kicker">✦ Commitment stakes · Soroban smart contract ✦</span>
-    <h1>Put XLM where<br/>your <span class="hl-lime">mouth</span> is.<br/><span class="hl-coral">Proof — or pay.</span></h1>
-    <p class="lede">Stake testnet XLM on a goal — <b>7 days of videos, 5 gym sessions, ship the thing</b>.
-    Post proof with the day’s secret code, face a <b>random jury of bonded humans and AI agents</b> voting blind,
+    <span class="kicker">✦ Proof or Pay · Commitment stakes · Soroban smart contract ✦</span>
+    <h1>Keep your <span class="hl-lime">word</span>.<br/><span class="hl-coral">Or pay.</span></h1>
+    <p class="lede"><b>Proof or Pay</b> — put XLM where your mouth is. Stake testnet XLM on one verifiable promise:
+    <b>post today’s AI video before 9pm, one gym session today, ship the thing by Sunday</b>.
+    Post proof showing the challenge’s secret code, face a <b>random jury of bonded humans and AI agents</b> voting blind,
     and get your stake back. Flake, and your beneficiary gets paid instead. No excuses, just receipts.</p>
     <div class="hero-cta">
-      <button class="btn coral big" data-action="start-demo" ${busy ? 'disabled' : ''}>${busy === 'demo'
+      <button class="btn coral big" data-action="replay-start">▶ 30-second replay</button>
+      <button class="btn lime big" data-action="start-demo" ${busy ? 'disabled' : ''}>${busy === 'demo'
         ? `<span class="spin">◌</span> ${esc(demoStep || 'Setting up…')}`
-        : demoReady() ? '▶ Demo ready — play'
-        : demoError ? '↻ Retry demo setup'
-        : state.accounts.length ? '↻ Finish demo setup'
-        : '▶ Start demo (no wallet)'}</button>
+        : demoReady() ? '▶ Try it live — demo ready'
+        : demoError ? '↻ Try it live — retry setup'
+        : state.accounts.length ? '↻ Try it live — finish setup'
+        : '▶ Try it live (no wallet)'}</button>
       <a class="btn big" href="#how">How it works</a>
-      <p class="hero-note">Setup is honest work: 9 accounts funded via Friendbot in parallel, then 8 juror registrations on testnet — each transaction takes a few seconds, so budget a minute or two before your first challenge. Progress shows as it happens; if a step fails, Retry resumes where it left off.</p>
+      <p class="hero-note"><b>Replay</b> replays two real testnet challenges (pass + timeout payout) in ~30 seconds — no wallet, no waiting, every hash verifiable.
+      <b>Try it live</b> is honest setup work: 9 accounts funded via Friendbot in parallel, then 8 juror registrations — budget a minute or two before your first challenge. If a step fails, Retry resumes where it left off and never charges twice.</p>
     </div>
   </section>
   <div class="ticker"><div class="track">${ticker}</div></div>
@@ -1245,6 +1872,7 @@ function render(): void {
       ? `<div class="banner live">🟢 <b>Live on Stellar testnet.</b> Contract <span class="mono">${esc(shortAddr(CONTRACT_ID))}</span> — every action below is a real Soroban transaction. Demo accounts are generated in your browser and funded by Friendbot.</div>`
       : `<div class="banner">🟣 <b>Local simulation mode.</b> The contract isn’t deployed yet (<span class="mono">CONTRACT_ID</span> in <span class="mono">src/config.ts</span> is still a placeholder),
         so the full flow runs locally with demo data — no fake transaction hashes. Paste the deployed contract id into config and this exact UI goes live on testnet.</div>`}
+    ${replayHtml()}
     <div class="grid">
       <div>${createCardHtml()}${activeChallengeHtml()}</div>
       <div>${accountsCardHtml()}${txLogHtml()}</div>
@@ -1274,8 +1902,21 @@ document.addEventListener('click', (ev) => {
   void (async () => {
     switch (action) {
       case 'start-demo':
+        stopReplay();
         await startDemo(); // no-ops to a scroll when already ready; resumes partial setup otherwise
         break;
+      case 'replay-start':
+        document.getElementById('replay')?.scrollIntoView({ behavior: 'smooth' });
+        setReplay(0, true);
+        break;
+      case 'replay-toggle':
+        if (replayStep >= REPLAY_STEPS.length - 1 && !replayPlaying) setReplay(0, true);
+        else setReplay(replayStep, !replayPlaying);
+        break;
+      case 'replay-restart': setReplay(0, true); break;
+      case 'replay-prev': setReplay(Math.max(0, replayStep - 1), replayPlaying); break;
+      case 'replay-next': setReplay(Math.min(REPLAY_STEPS.length - 1, replayStep + 1), replayPlaying); break;
+      case 'replay-goto': setReplay(Number(target.dataset.step ?? 0), replayPlaying); break;
       case 'reset-demo': resetDemo(); break;
       case 'role':
         state.role = (target.dataset.role as Role) ?? 'challenger';
@@ -1299,14 +1940,16 @@ document.addEventListener('click', (ev) => {
       case 'submit-proof': if (ch) await submitProof(ch); break;
       case 'assign-jury': if (ch) await assignJury(ch); break;
       case 'pick-vote': pendingVote = target.dataset.vote === 'pass'; render(); break;
-      case 'commit':
-        if (ch && state.actingJuror && pendingVote !== null) {
+      case 'commit': {
+        const rec = ch && state.actingJuror ? ch.votes[state.actingJuror] : undefined;
+        const vote = rec?.pending ? rec.vote : pendingVote;
+        if (ch && state.actingJuror && vote !== null && vote !== undefined) {
           busy = 'commit'; render();
           try {
-            await commitVote(ch, state.actingJuror, pendingVote);
+            await commitVote(ch, state.actingJuror, vote);
             toast(`🔒 ${labelFor(state.actingJuror)} committed — vote stays blind until reveal.`);
             pendingVote = null;
-            const next = ch.jury.find((k) => !ch.votes[k]?.commitHash);
+            const next = ch.jury.find((k) => !ch.votes[k]?.commitHash || ch.votes[k]?.pending);
             if (next) state.actingJuror = next;
             save();
           } catch (e) {
@@ -1316,6 +1959,7 @@ document.addEventListener('click', (ev) => {
           finally { busy = ''; render(); }
         }
         break;
+      }
       case 'reveal':
         if (ch && state.actingJuror) {
           busy = 'reveal'; render();
