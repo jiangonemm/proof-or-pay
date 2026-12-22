@@ -564,7 +564,18 @@ async function refreshFromChain(ch: Challenge): Promise<void> {
     ch.outcome = num(raw.outcome, ch.outcome);
     ch.round = num(raw.round, ch.round);
     if (raw.proof_uri) ch.proofUri = String(raw.proof_uri);
-    if (raw.proof_hash instanceof Uint8Array) ch.proofHash = bytesToHex(raw.proof_hash);
+    // scValToNative may return Buffer/Uint8Array/plain array depending on
+    // realm — accept any byte-like value, else fall back to the hash
+    // embedded in the proof URI. (instanceof alone left friend devices
+    // with an empty hash and no photo verification.)
+    if (raw.proof_hash && typeof raw.proof_hash !== 'string') {
+      try { ch.proofHash = bytesToHex(Uint8Array.from(raw.proof_hash as Iterable<number>)); } catch { /* keep local */ }
+    } else if (typeof raw.proof_hash === 'string' && raw.proof_hash) {
+      ch.proofHash = raw.proof_hash;
+    }
+    if ((!ch.proofHash || /^0+$/.test(ch.proofHash)) && ch.proofUri.startsWith('pop-photo://sha256/')) {
+      ch.proofHash = ch.proofUri.slice('pop-photo://sha256/'.length);
+    }
     if (Array.isArray(raw.jury) && raw.jury.length) ch.jury = raw.jury.map(String);
     if (raw.beneficiary) ch.beneficiary = String(raw.beneficiary);
     if (raw.pool_id !== undefined && raw.pool_id !== null) ch.poolId = String(raw.pool_id);
@@ -2514,6 +2525,18 @@ async function syncChallengesFromChain(): Promise<void> {
   }
 }
 window.setInterval(() => { void syncChallengesFromChain(); }, 5000);
+// Opening a second invite link in an already-open tab only changes the
+// hash — import it without requiring a manual reload.
+window.addEventListener('hashchange', () => {
+  void importInvite().then(async (imported) => {
+    if (imported) {
+      render();
+      document.getElementById('arena')?.scrollIntoView({ behavior: 'smooth' });
+    }
+    await syncChallengesFromChain();
+    render();
+  });
+});
 
 // Restore beneficiary pre-fill for returning demo users.
 if (!form.beneficiary) form.beneficiary = friendAccount()?.publicKey ?? jurorAccounts()[3]?.publicKey ?? '';
