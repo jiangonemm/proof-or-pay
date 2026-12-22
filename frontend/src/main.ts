@@ -2121,7 +2121,8 @@ window.setInterval(() => {
   const crossings: [boolean, string, string][] = [
     [ch.status === 0 && now > ch.deadline, `${ch.id}:proof`, '⏰ Deadline missed — settle to pay the beneficiary.'],
     [ch.status === 2 && Boolean(ch.voteDeadline && now > ch.voteDeadline), `${ch.id}:vote:${ch.round}`, '⏰ Vote deadline passed — settle with the revealed votes.'],
-    [ch.status === 3 && Boolean(ch.appealDeadline && now > ch.appealDeadline), `${ch.id}:appeal:${ch.round}`, '📣 Appeal window closed — settle is unlocked.'],
+    [ch.status === 3 && ch.round === 1 && Boolean(ch.appealDeadline && now > ch.appealDeadline && now <= ch.appealDeadline + SETTLE_GRACE_MS), `${ch.id}:appeal:${ch.round}`, '📣 Appeal window closed — waiting for the chain clock, settle unlocks in a few seconds.'],
+    [ch.status === 3 && Boolean(!ch.appealDeadline || ch.round >= 2 || now > ch.appealDeadline + SETTLE_GRACE_MS), `${ch.id}:settle-ready:${ch.round}`, '📣 Settle is unlocked.'],
   ];
   for (const [crossed, key, msg] of crossings) {
     if (crossed && expiryRenderedFor !== key) {
