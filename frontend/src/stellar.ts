@@ -13,6 +13,7 @@ import {
   BASE_FEE,
   Contract,
   Keypair,
+  StrKey,
   TransactionBuilder,
   nativeToScVal,
   rpc,
@@ -23,6 +24,7 @@ import {
   CONTRACT_ID,
   EXPLORER_TX_BASE,
   FRIENDBOT_URL,
+  HORIZON_URL,
   NETWORK_PASSPHRASE,
   RPC_URL,
   isContractDeployed,
@@ -67,9 +69,12 @@ export const argString = (s: string): xdr.ScVal => nativeToScVal(s, { type: 'str
 
 /** BytesN<32> / Bytes from raw bytes. */
 export function argBytes(bytes: Uint8Array): xdr.ScVal {
-  // xdr.ScVal.scvBytes accepts a Buffer; a Uint8Array works at runtime in
-  // the browser bundle, hence the cast.
   return xdr.ScVal.scvBytes(bytes as never);
+}
+
+/** True for a well-formed Stellar account address (G…, valid checksum). */
+export function isValidAddress(addr: string): boolean {
+  return StrKey.isValidEd25519PublicKey(addr.trim());
 }
 
 export function hexToBytes(hex: string): Uint8Array {
@@ -89,11 +94,26 @@ export async function sha256Hex(data: Uint8Array | string): Promise<string> {
   return bytesToHex(new Uint8Array(digest));
 }
 
-/** commit_hash = sha256( vote_byte(0/1) || salt_bytes ) — must match the contract. */
-export async function commitHashHex(vote: boolean, salt: Uint8Array): Promise<string> {
-  const buf = new Uint8Array(1 + salt.length);
+/**
+ * commit_hash = sha256( vote_byte(0/1) || salt || verifier_address_xdr
+ *                       || challenge_id_be64 ) — must match the contract.
+ * Binding the hash to the verifier and the challenge stops a commit from
+ * being replayed by another juror or in another challenge/round.
+ */
+export async function commitHashHex(
+  vote: boolean,
+  salt: Uint8Array,
+  verifierAddress: string,
+  challengeId: number,
+): Promise<string> {
+  const addrXdr = new Address(verifierAddress).toScVal().toXDR();
+  const idBe64 = new Uint8Array(8);
+  new DataView(idBe64.buffer).setBigUint64(0, BigInt(challengeId));
+  const buf = new Uint8Array(1 + salt.length + addrXdr.length + idBe64.length);
   buf[0] = vote ? 1 : 0;
   buf.set(salt, 1);
+  buf.set(addrXdr, 1 + salt.length);
+  buf.set(idBe64, 1 + salt.length + addrXdr.length);
   return sha256Hex(buf);
 }
 
@@ -199,28 +219,37 @@ export async function readContract(
 // ---------------------------------------------------------------------------
 
 export const chain = {
-  registerVerifier(signer: Keypair, stakeStroops: bigint, kind: 0 | 1) {
-    return invoke('register_verifier', [argAddress(signer.publicKey()), argI128(stakeStroops), argU32(kind)], signer);
+  /** Register into this visitor's own jury pool (pool_id isolates demo pools). */
+  registerVerifier(signer: Keypair, poolId: bigint, stakeStroops: bigint, kind: 0 | 1) {
+    return invoke(
+      'register_verifier',
+      [argAddress(signer.publicKey()), argU64(poolId), argI128(stakeStroops), argU32(kind)],
+      signer,
+    );
   },
   createChallenge(
     signer: Keypair,
     beneficiary: string,
+    poolId: bigint,
     goal: string,
     stakeStroops: bigint,
     feeStroops: bigint,
     durationSecs: number,
     appealWindowSecs: number,
+    voteWindowSecs: number,
   ) {
     return invoke(
       'create_challenge',
       [
         argAddress(signer.publicKey()),
         argAddress(beneficiary),
+        argU64(poolId),
         argString(goal),
         argI128(stakeStroops),
         argI128(feeStroops),
         argU64(durationSecs),
         argU64(appealWindowSecs),
+        argU64(voteWindowSecs),
       ],
       signer,
     );
@@ -250,11 +279,11 @@ export const chain = {
   getChallenge(source: string, challengeId: number) {
     return readContract('get_challenge', [argU64(challengeId)], source);
   },
-  getVerifiers(source: string) {
-    return readContract('get_verifiers', [], source);
+  getVerifiers(source: string, poolId: bigint) {
+    return readContract('get_verifiers', [argU64(poolId)], source);
   },
-  getVerifier(source: string, addr: string) {
-    return readContract('get_verifier', [argAddress(addr)], source);
+  getVerifier(source: string, poolId: bigint, addr: string) {
+    return readContract('get_verifier', [argU64(poolId), argAddress(addr)], source);
   },
 };
 
@@ -265,6 +294,20 @@ export const chain = {
 export async function fundWithFriendbot(publicKey: string): Promise<boolean> {
   try {
     const res = await fetch(`${FRIENDBOT_URL}/?addr=${encodeURIComponent(publicKey)}`);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Friendbot rejects already-funded accounts, so a failed faucet call does
+ * not prove the account is empty. Ask Horizon whether the account exists
+ * before reporting funding as failed.
+ */
+export async function accountExists(publicKey: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(publicKey)}`);
     return res.ok;
   } catch {
     return false;

@@ -12,6 +12,8 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- Toast lives outside #app so re-rendering the app never wipes it. -->
+    <div id="toast" class="toast" role="status"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

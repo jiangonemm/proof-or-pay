@@ -106,6 +106,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -172,6 +175,9 @@
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                },
+                {
+                  "u64": "42"
                 },
                 {
                   "i128": "500000000"
@@ -242,6 +248,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -308,6 +317,9 @@
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+                },
+                {
+                  "u64": "42"
                 },
                 {
                   "i128": "500000000"
@@ -378,6 +390,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -427,6 +442,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "string": "Read 30 pages"
                 },
                 {
@@ -440,6 +458,9 @@
                 },
                 {
                   "u64": "60"
+                },
+                {
+                  "u64": "3600"
                 }
               ]
             }
@@ -700,6 +721,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "appellant"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "beneficiary"
                     },
                     "val": {
@@ -780,6 +807,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "pool_id"
+                    },
+                    "val": {
+                      "u64": "42"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "proof_hash"
                     },
                     "val": {
@@ -817,6 +852,22 @@
                     "val": {
                       "u32": 0
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "vote_deadline"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "vote_window_secs"
+                    },
+                    "val": {
+                      "u64": "3600"
+                    }
                   }
                 ]
               }
@@ -837,6 +888,9 @@
                 "vec": [
                   {
                     "symbol": "Verifier"
+                  },
+                  {
+                    "u64": "42"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
@@ -907,6 +961,9 @@
                     "symbol": "Verifier"
                   },
                   {
+                    "u64": "42"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
                   }
                 ]
@@ -973,6 +1030,9 @@
                 "vec": [
                   {
                     "symbol": "Verifier"
+                  },
+                  {
+                    "u64": "42"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
@@ -1043,6 +1103,9 @@
                     "symbol": "Verifier"
                   },
                   {
+                    "u64": "42"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
                   }
                 ]
@@ -1109,6 +1172,9 @@
                 "vec": [
                   {
                     "symbol": "Verifier"
+                  },
+                  {
+                    "u64": "42"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
@@ -1177,6 +1243,9 @@
                 "vec": [
                   {
                     "symbol": "VerifierList"
+                  },
+                  {
+                    "u64": "42"
                   }
                 ]
               },
@@ -1204,7 +1273,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 200000
       },
       {
         "entry": {

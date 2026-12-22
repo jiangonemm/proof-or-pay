@@ -1,14 +1,18 @@
 extern crate std;
 use super::*;
 use soroban_sdk::testutils::{Address as _, Ledger};
+use soroban_sdk::xdr::ToXdr;
 use soroban_sdk::{token, Address, Bytes, BytesN, Env, String};
 
 const XLM: i128 = 10_000_000;
+const POOL: u64 = 42;
+const VOTE_WINDOW: u64 = 3600;
 
 struct Setup {
     env: Env,
     client: ProofOrPayClient<'static>,
     token: token::Client<'static>,
+    token_admin: token::StellarAssetClient<'static>,
     challenger: Address,
     beneficiary: Address,
     verifiers: std::vec::Vec<Address>,
@@ -31,42 +35,63 @@ fn setup(pool: usize) -> Setup {
     token_admin.mint(&challenger, &(1_000 * XLM));
     token_admin.mint(&beneficiary, &(100 * XLM));
 
-    let mut verifiers = std::vec::Vec::new();
-    for i in 0..pool {
-        let v = Address::generate(&env);
-        token_admin.mint(&v, &(1_000 * XLM));
-        let kind = if i == 0 { KIND_AI_AGENT } else { KIND_HUMAN };
-        client.register_verifier(&v, &(50 * XLM), &kind);
-        verifiers.push(v);
-    }
-    Setup {
+    let mut s = Setup {
         env,
         client,
         token,
+        token_admin,
         challenger,
         beneficiary,
-        verifiers,
+        verifiers: std::vec::Vec::new(),
+    };
+    for i in 0..pool {
+        let kind = if i == 0 { KIND_AI_AGENT } else { KIND_HUMAN };
+        let v = register_fresh(&s, POOL, kind);
+        s.verifiers.push(v);
     }
+    s
 }
 
-fn commit_hash(env: &Env, vote: bool, salt: &[u8]) -> BytesN<32> {
+/// Generate a funded address and bond it into `pool_id` with 50 XLM.
+fn register_fresh(s: &Setup, pool_id: u64, kind: u32) -> Address {
+    let v = Address::generate(&s.env);
+    s.token_admin.mint(&v, &(1_000 * XLM));
+    s.client.register_verifier(&v, &pool_id, &(50 * XLM), &kind);
+    v
+}
+
+/// Commit hash with the production preimage:
+/// sha256(vote_byte || salt || juror_address_xdr || challenge_id_be64).
+fn commit_hash(env: &Env, juror: &Address, challenge_id: u64, vote: bool, salt: &[u8]) -> BytesN<32> {
     let mut hasher = Sha256::new();
     hasher.update([if vote { 1u8 } else { 0u8 }]);
     hasher.update(salt);
+    for b in juror.clone().to_xdr(env).iter() {
+        hasher.update([b]);
+    }
+    hasher.update(challenge_id.to_be_bytes());
     BytesN::from_array(env, &hasher.finalize().into())
 }
 
 fn create_and_prove(s: &Setup, duration: u64) -> u64 {
+    create_and_prove_in_pool(s, POOL, duration, VOTE_WINDOW)
+}
+
+fn create_and_prove_in_pool(s: &Setup, pool_id: u64, duration: u64, vote_window: u64) -> u64 {
     let id = s.client.create_challenge(
         &s.challenger,
         &s.beneficiary,
+        &pool_id,
         &String::from_str(&s.env, "Post an AI video every day for 7 days"),
         &(20 * XLM),
         &(2 * XLM),
         &duration,
         &60,
+        &vote_window,
     );
     let ch = s.client.get_challenge(&id);
+    assert_eq!(ch.pool_id, pool_id);
+    assert_eq!(ch.vote_window_secs, vote_window);
     s.client.submit_proof(
         &s.challenger,
         &id,
@@ -82,7 +107,7 @@ fn vote_all(s: &Setup, id: u64, votes: &[bool]) {
     for (i, juror) in ch.jury.iter().enumerate() {
         let salt = [i as u8 + 1; 8];
         s.client
-            .commit_vote(&juror, &id, &commit_hash(&s.env, votes[i], &salt));
+            .commit_vote(&juror, &id, &commit_hash(&s.env, &juror, id, votes[i], &salt));
     }
     for (i, juror) in ch.jury.iter().enumerate() {
         let salt = [i as u8 + 1; 8];
@@ -95,6 +120,13 @@ fn vote_all(s: &Setup, id: u64, votes: &[bool]) {
     }
 }
 
+fn commit_and_reveal(s: &Setup, id: u64, juror: &Address, vote: bool, salt: &[u8]) {
+    s.client
+        .commit_vote(juror, &id, &commit_hash(&s.env, juror, id, vote, salt));
+    s.client
+        .reveal_vote(juror, &id, &vote, &Bytes::from_slice(&s.env, salt));
+}
+
 #[test]
 fn full_loop_pass_returns_stake_and_pays_jury() {
     let s = setup(5);
@@ -103,6 +135,7 @@ fn full_loop_pass_returns_stake_and_pays_jury() {
     let jury = s.client.assign_jury(&id);
     assert_eq!(jury.len(), 3);
     assert!(!jury.contains(&s.challenger));
+    assert!(!jury.contains(&s.beneficiary));
 
     vote_all(&s, id, &[true, true, false]);
     let ch = s.client.get_challenge(&id);
@@ -118,7 +151,7 @@ fn full_loop_pass_returns_stake_and_pays_jury() {
     assert_eq!(s.token.balance(&s.challenger), before - 2 * XLM);
     // Majority jurors earned fee + slash share; minority was slashed.
     let minority = &ch.jury.get(2).unwrap();
-    let v = s.client.get_verifier(minority);
+    let v = s.client.get_verifier(&POOL, minority);
     assert_eq!(v.stake, 50 * XLM - 50 * XLM * 500 / 10_000);
     assert_eq!(v.reputation, -2);
     let majority = &ch.jury.get(0).unwrap();
@@ -145,11 +178,13 @@ fn no_proof_by_deadline_auto_pays() {
     let id = s.client.create_challenge(
         &s.challenger,
         &s.beneficiary,
+        &POOL,
         &String::from_str(&s.env, "Gym at 6am"),
         &(20 * XLM),
         &(2 * XLM),
         &3600,
         &60,
+        &VOTE_WINDOW,
     );
     assert!(s.client.try_settle(&id).is_err()); // too early
     s.env.ledger().with_mut(|l| l.timestamp += 3601);
@@ -169,11 +204,13 @@ fn wrong_code_rejected() {
     let id = s.client.create_challenge(
         &s.challenger,
         &s.beneficiary,
+        &POOL,
         &String::from_str(&s.env, "Read 30 pages"),
         &(20 * XLM),
         &(2 * XLM),
         &3600,
         &60,
+        &VOTE_WINDOW,
     );
     let res = s.client.try_submit_proof(
         &s.challenger,
@@ -199,7 +236,7 @@ fn bad_reveal_rejected_and_non_juror_blocked() {
     let jury = s.client.assign_jury(&id);
     let juror = jury.get(0).unwrap();
     s.client
-        .commit_vote(&juror, &id, &commit_hash(&s.env, true, &[9u8; 8]));
+        .commit_vote(&juror, &id, &commit_hash(&s.env, &juror, id, true, &[9u8; 8]));
     // Revealing the opposite vote fails the hash check.
     assert!(s
         .client
@@ -214,7 +251,7 @@ fn bad_reveal_rejected_and_non_juror_blocked() {
         .clone();
     assert!(s
         .client
-        .try_commit_vote(&outsider, &id, &commit_hash(&s.env, true, &[1u8; 8]))
+        .try_commit_vote(&outsider, &id, &commit_hash(&s.env, &outsider, id, true, &[1u8; 8]))
         .is_err());
 }
 
@@ -229,9 +266,273 @@ fn appeal_to_seven_jurors_can_flip_outcome() {
     // Challenger (losing side) appeals with a fee for the bigger jury.
     let jury = s.client.appeal(&s.challenger, &id, &(3 * XLM));
     assert_eq!(jury.len(), 7);
+    assert!(!jury.contains(&s.challenger));
+    assert!(!jury.contains(&s.beneficiary));
+    let ch = s.client.get_challenge(&id);
+    assert_eq!(ch.appellant, Some(s.challenger.clone()));
+    assert!(ch.vote_deadline > s.env.ledger().timestamp());
     vote_all(&s, id, &[true, true, true, true, false, false, false]);
     assert_eq!(s.client.get_challenge(&id).outcome, OUTCOME_PASS);
     // Appeal round settles immediately, no second appeal.
     assert_eq!(s.client.settle(&id), OUTCOME_PASS);
     assert!(s.client.try_appeal(&s.beneficiary, &id, &XLM).is_err());
 }
+
+#[test]
+fn pool_isolation() {
+    let s = setup(5); // pool 42
+    const POOL_B: u64 = 43;
+    const POOL_C: u64 = 44;
+    let mut pool_b = std::vec::Vec::new();
+    for _ in 0..5 {
+        pool_b.push(register_fresh(&s, POOL_B, KIND_HUMAN));
+    }
+    for _ in 0..4 {
+        register_fresh(&s, POOL_C, KIND_HUMAN);
+    }
+    assert_eq!(s.client.get_verifiers(&POOL).len(), 5);
+    assert_eq!(s.client.get_verifiers(&POOL_B).len(), 5);
+    // A verifier record does not leak across pools.
+    assert!(s.client.try_get_verifier(&POOL_B, &s.verifiers[0]).is_err());
+    assert!(s.client.try_get_verifier(&POOL, &pool_b[0]).is_err());
+
+    // Pool C is below MIN_POOL even though other pools are full.
+    let id_c = create_and_prove_in_pool(&s, POOL_C, 3600, VOTE_WINDOW);
+    assert!(s.client.try_assign_jury(&id_c).is_err());
+
+    // Pool A challenge draws only pool A members.
+    let id_a = create_and_prove(&s, 3600);
+    let jury_a = s.client.assign_jury(&id_a);
+    for juror in jury_a.iter() {
+        assert!(s.verifiers.contains(&juror));
+        assert!(!pool_b.contains(&juror));
+    }
+
+    // Pool B challenge draws only pool B members.
+    let id_b = create_and_prove_in_pool(&s, POOL_B, 3600, VOTE_WINDOW);
+    let jury_b = s.client.assign_jury(&id_b);
+    for juror in jury_b.iter() {
+        assert!(pool_b.contains(&juror));
+        assert!(!s.verifiers.contains(&juror));
+    }
+}
+
+#[test]
+fn non_reveal_deadline_settles() {
+    let s = setup(5);
+    let before = s.token.balance(&s.challenger);
+    let id = create_and_prove_in_pool(&s, POOL, 3600, 100);
+    let jury = s.client.assign_jury(&id);
+    let (j0, j1, j2) = (
+        jury.get(0).unwrap(),
+        jury.get(1).unwrap(),
+        jury.get(2).unwrap(),
+    );
+    // Only j0 reveals (pass); j1 commits but never reveals; j2 silent.
+    commit_and_reveal(&s, id, &j0, true, &[1u8; 8]);
+    s.client
+        .commit_vote(&j1, &id, &commit_hash(&s.env, &j1, id, false, &[2u8; 8]));
+
+    // Too early to settle, and after the deadline voting is closed.
+    assert!(s.client.try_settle(&id).is_err());
+    s.env.ledger().with_mut(|l| l.timestamp += 101);
+    assert!(s
+        .client
+        .try_commit_vote(&j2, &id, &commit_hash(&s.env, &j2, id, true, &[3u8; 8]))
+        .is_err());
+    assert!(s
+        .client
+        .try_reveal_vote(&j1, &id, &false, &Bytes::from_slice(&s.env, &[2u8; 8]))
+        .is_err());
+
+    // Revealed majority (1-0 pass) decides; challenger gets stake back.
+    assert_eq!(s.client.settle(&id), OUTCOME_PASS);
+    assert_eq!(s.client.get_challenge(&id).status, STATUS_SETTLED);
+    assert_eq!(s.token.balance(&s.challenger), before - 2 * XLM);
+
+    // Non-revealers slashed 5%, reputation -2, cases +1.
+    for juror in [&j1, &j2] {
+        let v = s.client.get_verifier(&POOL, juror);
+        assert_eq!(v.stake, 50 * XLM - 50 * XLM * 500 / 10_000);
+        assert_eq!(v.reputation, -2);
+        assert_eq!(v.cases, 1);
+    }
+    // Sole majority juror: fee 2 + two slashes of 2.5 = 7 XLM reward.
+    let v0 = s.client.get_verifier(&POOL, &j0);
+    assert_eq!(v0.reputation, 1);
+    assert_eq!(v0.correct, 1);
+    assert_eq!(s.token.balance(&j0), 950 * XLM + 7 * XLM);
+}
+
+#[test]
+fn deadline_tie_fails() {
+    let s = setup(5);
+    let ben_before = s.token.balance(&s.beneficiary);
+    let id = create_and_prove_in_pool(&s, POOL, 3600, 100);
+    let jury = s.client.assign_jury(&id);
+    commit_and_reveal(&s, id, &jury.get(0).unwrap(), true, &[1u8; 8]);
+    commit_and_reveal(&s, id, &jury.get(1).unwrap(), false, &[2u8; 8]);
+    // Third juror never votes; 1-1 tie after the deadline = fail.
+    s.env.ledger().with_mut(|l| l.timestamp += 101);
+    assert_eq!(s.client.settle(&id), OUTCOME_FAIL);
+    assert_eq!(s.token.balance(&s.beneficiary), ben_before + 20 * XLM);
+}
+
+#[test]
+fn no_votes_refunds_challenger() {
+    let s = setup(5);
+    let before = s.token.balance(&s.challenger);
+    let ben_before = s.token.balance(&s.beneficiary);
+    let id = create_and_prove_in_pool(&s, POOL, 3600, 100);
+    let jury = s.client.assign_jury(&id);
+    assert!(s.client.try_settle(&id).is_err()); // vote window still open
+    s.env.ledger().with_mut(|l| l.timestamp += 101);
+
+    // Nobody revealed: stake + fee refunded, whole jury slashed to the
+    // challenger (3 x 2.5 XLM). Outcome PASS is refund semantics.
+    assert_eq!(s.client.settle(&id), OUTCOME_PASS);
+    assert_eq!(s.client.get_challenge(&id).status, STATUS_SETTLED);
+    assert_eq!(
+        s.token.balance(&s.challenger),
+        before + 3 * (50 * XLM * 500 / 10_000)
+    );
+    assert_eq!(s.token.balance(&s.beneficiary), ben_before);
+    for juror in jury.iter() {
+        let v = s.client.get_verifier(&POOL, &juror);
+        assert_eq!(v.stake, 50 * XLM - 50 * XLM * 500 / 10_000);
+        assert_eq!(v.reputation, -2);
+        assert_eq!(v.cases, 1);
+    }
+}
+
+#[test]
+fn appeal_no_votes_refunds_appellant() {
+    let s = setup(9);
+    let before = s.token.balance(&s.challenger);
+    let id = create_and_prove_in_pool(&s, POOL, 3600, 100);
+    s.client.assign_jury(&id);
+    vote_all(&s, id, &[false, false, false]);
+    // Challenger loses round 1 and funds the appeal; appeal jury silent.
+    let jury = s.client.appeal(&s.challenger, &id, &(3 * XLM));
+    assert_eq!(jury.len(), 7);
+    s.env.ledger().with_mut(|l| l.timestamp += 101);
+
+    // Stake + fee + appeal fee back, plus 7 jurors' slashes.
+    assert_eq!(s.client.settle(&id), OUTCOME_PASS);
+    assert_eq!(
+        s.token.balance(&s.challenger),
+        before + 7 * (50 * XLM * 500 / 10_000)
+    );
+    for juror in jury.iter() {
+        let v = s.client.get_verifier(&POOL, &juror);
+        assert_eq!(v.reputation, -2);
+        assert_eq!(v.cases, 1);
+    }
+}
+
+#[test]
+fn copied_commit_hash_rejected() {
+    let s = setup(5);
+    let id = create_and_prove(&s, 3600);
+    let jury = s.client.assign_jury(&id);
+    let a = jury.get(0).unwrap();
+    let b = jury.get(1).unwrap();
+    // A commits; B copies A's commitment bytes verbatim.
+    let hash = commit_hash(&s.env, &a, id, true, &[9u8; 8]);
+    s.client.commit_vote(&a, &id, &hash);
+    s.client.commit_vote(&b, &id, &hash);
+    // A can reveal; B cannot, even with A's vote and salt, because the
+    // hash is bound to the revealing juror's address.
+    s.client
+        .reveal_vote(&a, &id, &true, &Bytes::from_slice(&s.env, &[9u8; 8]));
+    assert!(s
+        .client
+        .try_reveal_vote(&b, &id, &true, &Bytes::from_slice(&s.env, &[9u8; 8]))
+        .is_err());
+}
+
+#[test]
+fn beneficiary_excluded_from_jury() {
+    // Pool is exactly MIN_POOL and includes the beneficiary: the jury
+    // must come from the other four.
+    let s = setup(4);
+    s.client
+        .register_verifier(&s.beneficiary, &POOL, &(50 * XLM), &KIND_HUMAN);
+    assert_eq!(s.client.get_verifiers(&POOL).len(), 5);
+    let id = create_and_prove(&s, 3600);
+    let jury = s.client.assign_jury(&id);
+    assert_eq!(jury.len(), 3);
+    assert!(!jury.contains(&s.beneficiary));
+    assert!(!jury.contains(&s.challenger));
+    for juror in jury.iter() {
+        assert!(s.verifiers.contains(&juror));
+    }
+}
+
+#[test]
+fn invalid_parameters_rejected() {
+    let s = setup(5);
+    let goal = String::from_str(&s.env, "Read 30 pages");
+    // Fee below the 1 XLM minimum.
+    assert!(s
+        .client
+        .try_create_challenge(
+            &s.challenger,
+            &s.beneficiary,
+            &POOL,
+            &goal,
+            &(20 * XLM),
+            &(XLM - 1),
+            &3600,
+            &60,
+            &VOTE_WINDOW,
+        )
+        .is_err());
+    // Beneficiary == challenger.
+    assert!(s
+        .client
+        .try_create_challenge(
+            &s.challenger,
+            &s.challenger,
+            &POOL,
+            &goal,
+            &(20 * XLM),
+            &(2 * XLM),
+            &3600,
+            &60,
+            &VOTE_WINDOW,
+        )
+        .is_err());
+    // Zero vote window.
+    assert!(s
+        .client
+        .try_create_challenge(
+            &s.challenger,
+            &s.beneficiary,
+            &POOL,
+            &goal,
+            &(20 * XLM),
+            &(2 * XLM),
+            &3600,
+            &60,
+            &0,
+        )
+        .is_err());
+    // Bond below the 1 XLM minimum.
+    let poor = Address::generate(&s.env);
+    s.token_admin.mint(&poor, &(100 * XLM));
+    assert!(s
+        .client
+        .try_register_verifier(&poor, &POOL, &(XLM - 1), &KIND_HUMAN)
+        .is_err());
+    // Unknown verifier kind.
+    assert!(s
+        .client
+        .try_register_verifier(&poor, &POOL, &(50 * XLM), &2)
+        .is_err());
+    // Exactly at the minimums is accepted.
+    s.client
+        .register_verifier(&poor, &POOL, &XLM, &KIND_AI_AGENT);
+    assert_eq!(s.client.get_verifier(&POOL, &poor).stake, XLM);
+}
+

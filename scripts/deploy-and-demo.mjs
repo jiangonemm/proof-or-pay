@@ -1,5 +1,6 @@
 // Deploy Proof or Pay to Stellar testnet and run the full loop on-chain:
-// register jury pool (4 humans + 1 AI agent) -> create challenge ->
+// register jury pool POOL_ID (default 1; 4 humans + 1 AI agent) ->
+// create challenge in that pool ->
 // submit proof with system code -> draw jury -> commit-reveal blind
 // votes -> settle; then a second challenge that expires with no proof
 // and auto-pays. Records contract id + tx hashes to
@@ -7,12 +8,12 @@
 import { Address, Operation, nativeToScVal } from "@stellar/stellar-sdk";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import {
-  XLM, NATIVE_TOKEN_ID, addr, i128, u64, u32, str, bytesN32, bytes,
+  XLM, NATIVE_TOKEN_ID, POOL_ID, VOTE_WINDOW_SECS, addr, i128, u64, u32, str, bytesN32, bytes,
   loadOrCreateAccount, sendTx, invoke, readContract, commitHash, newSalt, sha256,
 } from "./lib.mjs";
 
 const ENV = new URL("../.env", import.meta.url).pathname;
-const record = { network: "testnet", txs: {} };
+const record = { network: "testnet", poolId: Number(POOL_ID), txs: {} };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const deployer = await loadOrCreateAccount(ENV, "DEPLOYER_SECRET");
@@ -27,7 +28,8 @@ const wasm = readFileSync(new URL("../target/wasm32v1-none/release/proof_or_pay.
 const up = await sendTx(deployer, Operation.uploadContractWasm({ wasm }), "upload wasm");
 record.txs.uploadWasm = up.hash;
 const wasmHash = up.value;
-const salt = Buffer.alloc(32, 7);
+const { randomBytes } = await import("node:crypto");
+const salt = randomBytes(32); // fresh contract id on every redeploy
 const create = await sendTx(deployer, Operation.createCustomContract({
   address: Address.fromString(deployer.publicKey()),
   wasmHash, salt,
@@ -49,15 +51,15 @@ const pool = [{ kp: aiJuror, kind: 1, bond: 80n, label: "AI juror SENTINEL-7" },
 record.pool = [];
 for (const p of pool) {
   const r = await sendTx(p.kp, invoke(C, "register_verifier",
-    [addr(p.kp.publicKey()), i128(p.bond * XLM), u32(p.kind)]), `register ${p.label}`);
+    [addr(p.kp.publicKey()), u64(POOL_ID), i128(p.bond * XLM), u32(p.kind)]), `register ${p.label}`);
   record.pool.push({ label: p.label, address: p.kp.publicKey(), kind: p.kind, bondXlm: Number(p.bond), tx: r.hash });
 }
 
 // 4. Challenge 1: full loop, proof passes 2-1 (one human dissents)
 const goal = "Post an AI video every day for 7 days — day 1 proof";
 const created = await sendTx(challenger, invoke(C, "create_challenge", [
-  addr(challenger.publicKey()), addr(beneficiary.publicKey()), str(goal),
-  i128(20n * XLM), i128(2n * XLM), u64(3600), u64(20),
+  addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID), str(goal),
+  i128(20n * XLM), i128(2n * XLM), u64(3600), u64(20), u64(VOTE_WINDOW_SECS),
 ]), "create challenge #1 (stake 20 + fee 2 XLM)");
 record.txs.createChallenge = created.hash;
 const id1 = BigInt(created.value);
@@ -77,7 +79,8 @@ const votes = ch.jury.map((a, i) => ({ juror: byAddress.get(a), vote: i < 2, sal
 record.txs.commits = [];
 for (const v of votes) {
   record.txs.commits.push((await sendTx(v.juror.kp, invoke(C, "commit_vote",
-    [addr(v.juror.kp.publicKey()), u64(id1), bytesN32(commitHash(v.vote, v.salt))]),
+    [addr(v.juror.kp.publicKey()), u64(id1),
+     bytesN32(commitHash(v.vote, v.salt, v.juror.kp.publicKey(), id1))]),
     `commit ${v.juror.label}`)).hash);
 }
 record.txs.reveals = [];
@@ -96,8 +99,9 @@ record.challenge1 = { id: Number(id1), goal, code: ch.code, jury: ch.jury, outco
 
 // 5. Challenge 2: no proof, expires, auto-pays beneficiary
 const created2 = await sendTx(challenger, invoke(C, "create_challenge", [
-  addr(challenger.publicKey()), addr(beneficiary.publicKey()),
+  addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
   str("Gym at 6am tomorrow"), i128(10n * XLM), i128(1n * XLM), u64(15), u64(20),
+  u64(VOTE_WINDOW_SECS),
 ]), "create challenge #2 (15s, will expire)");
 record.txs.createChallenge2 = created2.hash;
 const id2 = BigInt(created2.value);

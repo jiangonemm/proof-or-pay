@@ -10,6 +10,11 @@ export const PASSPHRASE = Networks.TESTNET;
 export const NATIVE_TOKEN_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 export const XLM = 10_000_000n;
 export const server = new rpc.Server(RPC_URL);
+// Verifier pools are isolated on-chain by pool_id; the demo scripts
+// share pool 1 unless POOL_ID overrides it.
+export const POOL_ID = BigInt(process.env.POOL_ID || "1");
+// Seconds jurors get to commit + reveal after assignment.
+export const VOTE_WINDOW_SECS = 3600;
 
 export const addr = (a) => Address.fromString(a).toScVal();
 export const i128 = (n) => nativeToScVal(BigInt(n), { type: "i128" });
@@ -99,8 +104,22 @@ export async function readContract(contractId, method, args, sourcePublic) {
   return scValToNative(sim.result.retval);
 }
 
-export function commitHash(vote, salt) {
-  return createHash("sha256").update(Buffer.from([vote ? 1 : 0])).update(salt).digest();
+// Blind-vote commitment, bound to the juror and the challenge so a
+// copied hash cannot be revealed by anyone else. Must match the
+// contract's vote_commit_hash exactly:
+//   sha256(vote_byte || salt || verifier_address_xdr || challenge_id_be64)
+// vote_byte: 1 = pass, 0 = fail. verifier_address_xdr: ScVal XDR of
+// the juror Address (contract: Address::to_xdr). challenge_id_be64:
+// u64 challenge id, 8-byte big-endian.
+export function commitHash(vote, salt, verifierAddress, challengeId) {
+  const idBe64 = Buffer.alloc(8);
+  idBe64.writeBigUInt64BE(BigInt(challengeId));
+  return createHash("sha256")
+    .update(Buffer.from([vote ? 1 : 0]))
+    .update(salt)
+    .update(Address.fromString(verifierAddress).toScVal().toXDR())
+    .update(idBe64)
+    .digest();
 }
 export const newSalt = () => randomBytes(16);
 export const sha256 = (s) => createHash("sha256").update(s).digest();

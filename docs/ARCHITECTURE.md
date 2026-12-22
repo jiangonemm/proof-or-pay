@@ -8,7 +8,7 @@ rather than hidden.
 
 - Live demo: https://jiangonemm.github.io/proof-or-pay/
 - Contract (Stellar testnet):
-  [`CCKP2UYGTERGPQDIMIF66ZFSRJXZM76CCWNKXIZTI4ELI3HZID5Z26DR`](https://stellar.expert/explorer/testnet/contract/CCKP2UYGTERGPQDIMIF66ZFSRJXZM76CCWNKXIZTI4ELI3HZID5Z26DR)
+  [`CDB2CTNBQPD5OTLYRHYECXTIDGQIFVFCB2PZ2BN2TVOF7WKFSA2SURK2`](https://stellar.expert/explorer/testnet/contract/CDB2CTNBQPD5OTLYRHYECXTIDGQIFVFCB2PZ2BN2TVOF7WKFSA2SURK2)
 - All demo transaction hashes: [`deployments/testnet.json`](../deployments/testnet.json)
 
 ## 1. Concept / positioning
@@ -58,34 +58,48 @@ State machine (`status` in `contracts/proof-or-pay/src/lib.rs`):
 or `OPEN → EXPIRED_PAID (5)` on timeout. `outcome`: `0` undecided, `1` pass,
 `2` fail. `round`: `1` first jury, `2` appeal jury.
 
-1. **Join the pool.** A verifier bonds XLM via `register_verifier` (calling
-   again tops up). Bond size is the draw weight and the slashable collateral.
+1. **Join a pool.** Verifier pools are isolated on-chain by `pool_id`: a
+   verifier bonds XLM via `register_verifier(verifier, pool_id, …)` into one
+   pool (calling again tops up; minimum bond 1 XLM). Bond size is the draw
+   weight and the slashable collateral. The browser demo generates a random
+   `pool_id` per visitor and seeds 8 jurors into it, so a visitor's jury can
+   only ever be drawn from accounts whose keys that browser holds — visitors
+   cannot stall each other.
 2. **Commit.** `create_challenge` locks `stake + fee` in the contract, where
    `fee` is a **fixed verification fee prepaid by the challenger** (not a
-   percentage — a % of a small stake would never pay three jurors; the demo
-   uses ~2 XLM, see §5 for what the contract does/doesn't enforce). The
-   contract issues a random 4-character code (alphabet excludes look-alikes
-   `I/L/O/0/1`) and sets `deadline = now + duration_secs`.
+   percentage — a % of a small stake would never pay three jurors; minimum
+   1 XLM enforced on-chain, demo uses 2 XLM). The challenge names its
+   `pool_id` and a `vote_window_secs`. The contract issues a random
+   4-character code (alphabet excludes look-alikes `I/L/O/0/1`) and sets
+   `deadline = now + duration_secs`.
 3. **Prove.** Before the deadline the challenger calls `submit_proof` with a
    proof URI, its sha256 hash, and the system code. Wrong code → `BadCode`;
    late → `DeadlinePassed`. The code must also be *in* the proof itself
    (handwritten in frame, spoken, embedded in the post) — jurors check that;
    the contract only checks the quoted code matches. Old photos are
    worthless because yesterday's code differs.
-4. **Draw.** Anyone may call `assign_jury` once proof is in. Requires pool
-   size ≥ `MIN_POOL = 5`; draws `JURY_SIZE = 3` jurors **stake-weighted,
-   without replacement**, always excluding the challenger.
+4. **Draw.** Anyone may call `assign_jury` once proof is in. Requires the
+   challenge's pool size ≥ `MIN_POOL = 5`; draws `JURY_SIZE = 3` jurors
+   **stake-weighted, without replacement**, always excluding both the
+   challenger and the beneficiary. Sets
+   `vote_deadline = now + vote_window_secs`.
 5. **Judge blind (commit–reveal).** Each juror commits
-   `sha256(vote_byte ‖ salt)` (`vote_byte` = `1` pass / `0` fail), then
-   reveals vote + salt. The contract re-hashes and rejects mismatches
-   (`BadReveal`), so no juror can copy or flip after seeing others. When
-   **all** jurors have revealed, majority decides (`approvals * 2 > jury.len()`,
-   i.e. 2/3 in round 1, 4/7 on appeal), status → `DECIDED`, appeal window
-   opens. (Consequence: a juror who never reveals blocks decision — see §6.)
+   `sha256(vote_byte ‖ salt ‖ juror_address_xdr ‖ challenge_id_be64)`
+   (`vote_byte` = `1` pass / `0` fail; address XDR is the ScVal encoding of
+   the juror `Address`; challenge id is 8-byte big-endian), then reveals
+   vote + salt. The commitment is bound to juror and challenge, so a copied
+   hash cannot be revealed by anyone else, and nobody can flip after seeing
+   others (`BadReveal`). Commit and reveal both close at `vote_deadline`.
+   When **all** jurors have revealed, majority decides
+   (`approvals * 2 > jury.len()`, i.e. 2/3 in round 1, 4/7 on appeal),
+   status → `DECIDED`, appeal window opens. If the deadline passes first,
+   settlement proceeds on the revealed votes (§2.7) — a silent juror can no
+   longer stall the challenge.
 6. **Appeal (optional, once).** The losing side only (challenger on FAIL,
    beneficiary on PASS) may call `appeal` within `appeal_window_secs`,
    paying an `appeal_fee` that funds a fresh **7-juror** round drawn the
-   same way (challenger still excluded; round-1 jurors may be re-drawn).
+   same way from the same pool (challenger and beneficiary excluded;
+   round-1 jurors may be re-drawn; a new `vote_deadline` is set).
    Commit/reveal boxes are wiped and voting repeats. Round 2 settles
    immediately after decision; there is no second appeal.
 7. **Settle.** Anyone may call `settle`:
@@ -94,9 +108,19 @@ or `OPEN → EXPIRED_PAID (5)` on timeout. `outcome`: `0` undecided, `1` pass,
    - *Decided path* (round 1 only after appeal window closes): stake →
      challenger on PASS, beneficiary on FAIL. Reward pool =
      `fee + slashed bonds (+ appeal_fee in round 2)`, split **equally among
-     majority jurors**. Minority jurors are slashed **5% of bond**
+     majority jurors** (division remainder goes to the first majority juror,
+     no dust stranded). Minority jurors are slashed **5% of bond**
      (`SLASH_BPS = 500`), redistributed into that pool. Reputation:
      majority `+1`, minority `−2`; `cases`/`correct` counters update.
+   - *Vote-deadline path* (`JURY_ASSIGNED` and past `vote_deadline`, anyone
+     may call): with ≥1 revealed vote, the revealed majority decides (tie →
+     FAIL; the challenger bears the burden of proof) and settlement proceeds
+     as the decided path, with minority **and** non-committing /
+     non-revealing jurors slashed 5% and reputation `−2`. With **zero**
+     revealed votes, the challenger is refunded `stake + fee` (round 2 also
+     refunds `appeal_fee` to the appellant), all jurors are slashed 5% /
+     reputation `−2`, and the slashed total is paid to the challenger;
+     outcome is recorded as PASS (refund semantics).
 8. **Timeout = automatic payout.** No proof by the deadline needs no
    accuser: `settle` after the deadline pays the beneficiary. This is the
    core enforcement property.
@@ -107,10 +131,10 @@ or `OPEN → EXPIRED_PAID (5)` on timeout. `outcome`: `0` undecided, `1` pass,
 |---|---|
 | Contract | Soroban (Rust, `soroban-sdk 30`, `sha2 0.10`), single contract `contracts/proof-or-pay/src/lib.rs`, `#![no_std]`, release profile `opt-level=z`, overflow checks on |
 | Network / asset | Stellar **testnet**, native XLM via its Stellar Asset Contract; contract holds all stakes/bonds/fees |
-| Frontend | Vite 6 + TypeScript (`frontend/`), `@stellar/stellar-sdk ^13.3.0`; challenger/juror dual view; demo accounts generated in-browser + Friendbot-funded, no wallet/seed phrase for judges; every step links its tx hash to stellar.expert |
-| Scripts | Node ESM (`scripts/`), `@stellar/stellar-sdk ^17.5.0`: `deploy-and-demo.mjs` (deploy + run on-chain loops), `ai-juror.mjs` (SENTINEL-7 agent juror), `lib.mjs` (shared tx helpers) |
+| Frontend | Vite 6 + TypeScript (`frontend/`), `@stellar/stellar-sdk ^17.5.0`; challenger/juror dual view; demo accounts generated in-browser + Friendbot-funded, no wallet/seed phrase for judges; every step links its tx hash to stellar.expert |
+| Scripts | Node ESM (`scripts/`), `@stellar/stellar-sdk ^17.5.0`: `deploy-and-demo.mjs` (deploy + run on-chain loops), `ai-juror.mjs` (SENTINEL-7 agent juror), `ai-juror-demo.mjs` (challenge #3 driver), `lib.mjs` (shared tx helpers) |
 | Hosting | GitHub Pages from `gh-pages` branch (built `frontend/dist`); frontend changes need a rebuild + push of that branch, no auto-deploy |
-| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (7 tests, §7) |
+| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (15 tests, §7) |
 
 Note on deployment: contract upload needed a fee-bump wrapper (code rent
 pushed the resource fee past the u32 fee field, CAP-66 territory), and the
@@ -121,42 +145,46 @@ from there.
 ## 4. Contract function reference
 
 All in `contracts/proof-or-pay/src/lib.rs`. `require_auth` = the named
-address must sign. Errors are the `Error` enum (codes 1–19) in the same file.
+address must sign. Errors are the `Error` enum (codes 1–21) in the same file.
 
 | Function | Caller / auth | Responsibility & checks |
 |---|---|---|
 | `initialize(admin, token)` | anyone, once | Stores admin + token (XLM SAC) addresses, zeroes challenge counter. Second call → `AlreadyInitialized`. Note: `admin` is stored but never used for authorization anywhere (no admin powers exist), and the first caller wins — deploy scripts call it immediately. |
-| `register_verifier(verifier, stake_amount, kind)` | verifier (`require_auth`) | Transfers bond into contract; creates verifier record (`reputation 0, cases 0, correct 0`) or tops up existing bond and updates `kind`. `stake_amount ≤ 0` → `InvalidAmount`. No minimum bond, no unbond/withdraw function (see §6). |
-| `create_challenge(challenger, beneficiary, goal, stake, fee, duration_secs, appeal_window_secs) → id` | challenger (`require_auth`) | Locks `stake + fee`; requires `stake > 0`, `fee ≥ 0`, `duration_secs > 0`; issues system code; sets deadline; status `OPEN`, round 1. IDs are sequential from 1. |
+| `register_verifier(verifier, pool_id, stake_amount, kind)` | verifier (`require_auth`) | Transfers bond into contract under `(pool_id, verifier)`; creates verifier record (`reputation 0, cases 0, correct 0`) or tops up existing bond and updates `kind`. Requires `stake_amount ≥ MIN_BOND` (1 XLM) and `kind ≤ 1` (`InvalidKind`). No unbond/withdraw function (see §6). |
+| `create_challenge(challenger, beneficiary, pool_id, goal, stake, fee, duration_secs, appeal_window_secs, vote_window_secs) → id` | challenger (`require_auth`) | Locks `stake + fee`; requires `stake > 0`, `fee ≥ MIN_FEE` (1 XLM), `duration_secs > 0`, `vote_window_secs > 0`, `beneficiary ≠ challenger` (`InvalidParty`); issues system code; sets deadline; status `OPEN`, round 1. IDs are sequential from 1. |
 | `submit_proof(challenger, challenge_id, proof_hash, proof_uri, code)` | challenger (`require_auth`, must match) | Only from `OPEN`, only before deadline, only with the exact system code. Anchors hash + URI; status → `PROOF_SUBMITTED`. Hash is not checked against the URI on-chain (jurors verify off-chain). |
-| `assign_jury(challenge_id) → jury` | anyone | Only from `PROOF_SUBMITTED`; pool list must be ≥ 5 (`PoolTooSmall`); stake-weighted draw of 3 excluding challenger; status → `JURY_ASSIGNED`. |
-| `commit_vote(verifier, challenge_id, commit_hash)` | juror (`require_auth`, must be in jury) | Stores `sha256(vote_byte ‖ salt)`; one commit per juror (`AlreadyCommitted`); only in `JURY_ASSIGNED`. |
-| `reveal_vote(verifier, challenge_id, vote, salt)` | juror (`require_auth`, must be in jury) | Re-hashes vote+salt, must equal commitment (`BadReveal`); one reveal per juror. When all jurors revealed: majority outcome set, status → `DECIDED`, `decided_at` recorded. |
-| `appeal(appellant, challenge_id, appeal_fee) → jury` | losing party only (`require_auth`) | Only from `DECIDED`, round 1, inside appeal window; locks `appeal_fee > 0`; draws 7 jurors (challenger excluded); wipes commits/reveals; round → 2, status → `JURY_ASSIGNED`. Appeal fee is **not** refunded on a win — it joins the reward pool for the appeal jury's majority. |
-| `settle(challenge_id) → outcome` | anyone | Timeout path or decided path as in §2.7; round-1 decided challenges revert `TooEarly` until appeal window closes. Pays stake, splits reward pool, slashes minority, updates reputation. Terminal: `SETTLED` / `EXPIRED_PAID`. |
-| `get_challenge(id)`, `challenge_count()`, `get_verifiers()`, `get_verifier(addr)` | views | Read-only accessors used by frontend/scripts. |
+| `assign_jury(challenge_id) → jury` | anyone | Only from `PROOF_SUBMITTED`; the challenge's pool list must be ≥ 5 and post-exclusion candidates ≥ 3 (`PoolTooSmall`); stake-weighted draw of 3 excluding challenger and beneficiary; sets `vote_deadline`; status → `JURY_ASSIGNED`. |
+| `commit_vote(verifier, challenge_id, commit_hash)` | juror (`require_auth`, must be in jury) | Stores the bound commitment hash (§2.5); one commit per juror (`AlreadyCommitted`); only in `JURY_ASSIGNED` and before `vote_deadline` (`DeadlinePassed`). |
+| `reveal_vote(verifier, challenge_id, vote, salt)` | juror (`require_auth`, must be in jury) | Re-hashes vote+salt+address+challenge id, must equal commitment (`BadReveal`); one reveal per juror; before `vote_deadline`. When all jurors revealed: majority outcome set, status → `DECIDED`, `decided_at` recorded. |
+| `appeal(appellant, challenge_id, appeal_fee) → jury` | losing party only (`require_auth`) | Only from `DECIDED`, round 1, inside appeal window; draws 7 jurors first (challenger + beneficiary excluded; no fee taken if the pool cannot field 7), then locks `appeal_fee > 0`; records `appellant`; new `vote_deadline`; wipes commits/reveals; round → 2, status → `JURY_ASSIGNED`. Appeal fee is **not** refunded on a win — it joins the reward pool for the appeal jury's majority. |
+| `settle(challenge_id) → outcome` | anyone | Timeout, decided, or vote-deadline paths as in §2.7; round-1 decided challenges revert `TooEarly` until appeal window closes; `JURY_ASSIGNED` before `vote_deadline` reverts `TooEarly`. Pays stake/refund, splits reward pool, slashes minority/non-voters, updates reputation. Terminal: `SETTLED` / `EXPIRED_PAID`. |
+| `get_challenge(id)`, `challenge_count()`, `get_verifiers(pool_id)`, `get_verifier(pool_id, addr)` | views | Read-only accessors used by frontend/scripts. |
 
 Internal helpers worth reviewing: `issue_code` (4-char code from PRNG),
-`draw_jury` (stake-weighted sampling without replacement; candidates need
-`stake > 0`; challenger excluded), `save_challenge` / `save_verifier`
-(persistent storage with TTL extension 100k/200k ledgers).
+`draw_jury` (stake-weighted sampling without replacement within one pool;
+candidates need `stake > 0`; challenger + beneficiary excluded),
+`vote_commit_hash` (bound commitment, §2.5), `settle_decided` /
+`settle_no_votes` (shared settlement paths), `save_challenge` /
+`save_verifier` (persistent storage with TTL extension 100k/200k ledgers).
 
 Storage keys (`DataKey`): `Admin`, `Token`, `ChallengeCount` (instance);
-`Challenge(id)`, `Verifier(addr)`, `VerifierList`, `Commits(id)`,
-`Reveals(id)` (persistent).
+`Challenge(id)`, `Verifier(pool_id, addr)`, `VerifierList(pool_id)`,
+`Commits(id)`, `Reveals(id)` (persistent).
 
 ## 5. Economic parameters (as coded)
 
 | Parameter | Value | Where |
 |---|---|---|
 | Jury size / appeal jury | 3 / 7 | `JURY_SIZE`, `APPEAL_JURY_SIZE` |
-| Minimum pool to draw | 5 verifiers in list | `MIN_POOL` |
+| Minimum pool to draw | 5 verifiers in the challenge's pool list | `MIN_POOL` |
 | Slash | 5% of bond (`SLASH_BPS = 500`), to majority pool | `settle` |
 | Reputation | majority +1, minority −2 (does **not** affect draw weight — weight is bond only) | `settle` |
-| Verification fee | Fixed amount chosen by challenger, prepaid; contract accepts any `fee ≥ 0` (README's "1–3 XLM range" is a product guideline/demo value, **not** enforced on-chain; demo challenges used 2 XLM, frontend default differs) | `create_challenge` |
+| Verification fee | Fixed amount chosen by challenger, prepaid; contract enforces `fee ≥ MIN_FEE` = 1 XLM (10,000,000 stroops); demo challenges use 2 XLM | `create_challenge` |
+| Minimum bond | 1 XLM per `register_verifier` call (including top-ups) | `MIN_BOND` |
+| Vote window | Per challenge (`vote_window_secs`); frontend demo 600s, scripts 3600s | `create_challenge` |
 | Appeal fee | Chosen by appellant, `> 0`, paid into reward pool either way | `appeal` |
-| Reward split | Equal shares among majority; integer-division remainder (dust) stays in contract | `settle` |
-| Demo bonds | AI juror SENTINEL-7: 80 XLM; humans: 20 XLM each (on-chain pool); frontend demo pool: 8 jurors so the 7-juror appeal can run | `deployments/testnet.json`, `frontend/` |
+| Reward split | Equal shares among majority; integer-division remainder to first majority juror | `settle` |
+| Demo bonds | AI juror SENTINEL-7: 80 XLM; humans: 20 XLM each (on-chain pool); frontend demo pool: 7 humans × 20 XLM + AI × 50 XLM in a per-visitor pool, so the 7-juror appeal can run even with the beneficiary excluded | `deployments/testnet.json`, `frontend/` |
 | System code | 4 chars from 31-char alphabet | `issue_code` |
 
 ## 6. Security assumptions & known limitations
@@ -171,12 +199,11 @@ oversights we are unaware of:
    exclusion, slashing. The system code is also readable on-chain
    (`get_challenge`), so anti-replay rests on jurors checking the code is
    *inside the proof*, not on code secrecy.
-2. **No reveal deadline.** Decision requires *all* jurors to reveal; a juror
-   who commits and never reveals (or never commits) stalls the challenge in
-   `JURY_ASSIGNED` indefinitely — there is no timeout/settle path from that
-   state, so the "non-revealing jurors are slashed" rule in `settle` is
-   currently unreachable. This is the most important known liveness gap; a
-   mainnet version needs commit/reveal deadlines with default outcomes.
+2. **Vote deadline exists; appeal overlap remains.** Commit/reveal close at
+   `vote_deadline`; after it anyone can settle on revealed votes, and a
+   zero-vote round refunds the challenger (§2.7), so funds cannot stall in
+   `JURY_ASSIGNED`. The window length is chosen by the challenger — a very
+   long window delays that protection.
 3. **Bonds cannot be withdrawn.** There is no unbond/deregister function;
    bonded XLM (minus slashes, which only adjust internal accounting and move
    to the reward pool at settle) stays in the contract. Fine for testnet
@@ -189,26 +216,29 @@ oversights we are unaware of:
    votes PASS iff the system code appears in the proof URI/content **and**
    `sha256(proof_uri)` equals the on-chain hash. No vision model. Swapping
    one in is the agent operator's choice — that is the design point.
-6. **Appeal jury may overlap round 1**, and only the challenger is excluded
-   from draws — the beneficiary (who profits on FAIL) is not excluded if
-   they are in the pool. Excluding prior jurors and both interested parties
-   is a mainnet refinement.
+6. **Appeal jury may overlap round 1.** Both interested parties
+   (challenger and beneficiary) are excluded from every draw, but round-1
+   jurors may be re-drawn on appeal. Excluding prior jurors is a mainnet
+   refinement.
 7. **Cold start is seeded.** On-chain pool = 4 humans + 1 AI agent created
    by the demo flow; frontend demo seeds 8 jurors. No organic pool exists yet.
-8. **Parameter validation is minimal.** `fee` can be 0, `beneficiary` can
-   equal `challenger`, `kind` accepts any `u32`, no minimum bond, appeal
-   window can be 0 (then appeal is effectively impossible and settle is
-   immediate). Sybil resistance = bond cost + stake weighting only.
+8. **Parameter validation is basic.** Enforced: `fee ≥ 1 XLM`,
+   bond `≥ 1 XLM` per registration, `beneficiary ≠ challenger`,
+   `kind ≤ 1`, `vote_window_secs > 0`. Not enforced: appeal window can be 0
+   (appeal effectively impossible, settle immediate), goal text is free-form,
+   pool_id is permissionless (anyone can create/join any pool — isolation is
+   by convention of choosing an unguessable id, as the demo does). Sybil
+   resistance = bond cost + stake weighting only.
 9. **Testnet only, test XLM.** No real funds, no KYC, demo keys generated
    locally/in-browser and Friendbot-funded; `.env` secrets are gitignored
    and never committed.
 10. **No admin powers.** `admin` is stored at initialize and never checked;
     there is no pause/upgrade/withdraw path. (Also a limitation: no way to
-    rescue funds from a stalled challenge, cf. #2/#3.)
+    rescue bonded funds, cf. #3.)
 
 ## 7. Tests & on-chain evidence
 
-### Unit tests (7) — `contracts/proof-or-pay/src/test.rs`
+### Unit tests (15) — `contracts/proof-or-pay/src/test.rs`
 
 Run with:
 
@@ -216,7 +246,7 @@ Run with:
 cargo test          # from repo root; workspace member is contracts/proof-or-pay
 ```
 
-Setup mints a test SAC token, registers a pool (first verifier is
+Setup mints a test SAC token, registers pool 42 (first verifier is
 `KIND_AI_AGENT`, rest human, 50 XLM bond each), challenge = 20 XLM stake +
 2 XLM fee, 60s appeal window.
 
@@ -229,28 +259,39 @@ Setup mints a test SAC token, registers a pool (first verifier is
 | `pool_too_small_blocks_jury` | Pool of 4 < `MIN_POOL` 5 → `assign_jury` reverts |
 | `bad_reveal_rejected_and_non_juror_blocked` | Revealing opposite vote fails hash check; pool member not drawn cannot commit |
 | `appeal_to_seven_jurors_can_flip_outcome` | 0–3 FAIL → challenger appeals (3 XLM fee) → 7-juror round 4–3 PASS flips outcome; settles immediately; second appeal reverts |
+| `pool_isolation` | Two pools never draw each other's verifiers; undersized pool cannot assign; cross-pool `get_verifier` errors |
+| `non_reveal_deadline_settles` | 1 reveals PASS, 1 commits-only, 1 silent; commit/reveal after deadline rejected; settle succeeds, non-voters slashed, majority paid, stake returned |
+| `deadline_tie_fails` | Revealed tie at deadline → FAIL |
+| `no_votes_refunds_challenger` | Zero votes by deadline → stake+fee refunded, all jurors slashed to challenger |
+| `appeal_no_votes_refunds_appellant` | Appeal round zero votes → stake+fee+appeal_fee refunded plus juror slashes |
+| `copied_commit_hash_rejected` | Juror B copies juror A's commitment; B revealing with A's vote+salt fails (hash binds address) |
+| `beneficiary_excluded_from_jury` | Beneficiary registered in a 5-person pool is never drawn |
+| `invalid_parameters_rejected` | Fee/bond below 1 XLM, beneficiary = challenger, kind = 2, vote_window = 0 all revert; exactly 1 XLM bond accepted |
 
-Not covered by unit tests (reviewers: gaps to note): non-reveal stall (§6.2),
-appeal by beneficiary after PASS, appeal window expiry, top-up bonding,
-zero-fee challenge, draw-weight distribution.
+Not covered by unit tests (reviewers: gaps to note): appeal by beneficiary
+after PASS, appeal window expiry, top-up bonding, draw-weight distribution.
 
 ### On-chain loops (Stellar testnet)
 
-Contract `CCKP2UYGTERGPQDIMIF66ZFSRJXZM76CCWNKXIZTI4ELI3HZID5Z26DR`.
+Contract `CDB2CTNBQPD5OTLYRHYECXTIDGQIFVFCB2PZ2BN2TVOF7WKFSA2SURK2` (pool_id 1 for the seeded demo pool).
 Full hash list in [`deployments/testnet.json`](../deployments/testnet.json);
 explorer pattern: `https://stellar.expert/explorer/testnet/tx/<hash>`.
 
 - **Pool seeding:** SENTINEL-7 bonds 80 XLM
-  (`9bef46b8…`), 4 humans bond 20 XLM each.
+  (`cf98341e…`), 4 humans bond 20 XLM each.
 - **Challenge #1 — full loop, 2–1 PASS** (AI juror drawn):
-  create `c9f46066…` → proof (code `3GAF`) `b7a2caa7…` → draw jury
-  `15955b23…` → 3 commits + 3 reveals → settle `e8373c9e…`
+  create `0cf70cf0…` → proof (code `NQJ6`)
+  `6fa50572…` → draw jury `653f2aaa…` →
+  3 commits + 3 reveals → settle `7cc3b9f5…`
   (stake returned, fee to majority, minority slashed).
-- **Challenge #2 — timeout auto-payout:** create `c6dfdef2…` → no proof →
-  settle expired `4a484cbe…` (stake to beneficiary).
-- **Challenge #3 — AI juror standalone:** create `4e3a5e4c…` → proof
-  `11926ba0…` → draw `f902ff44…` → SENTINEL-7 script judges, commits
-  `02232a29…`, reveals `bc94135d…` → settle `3833c61b…` (agent earned fee).
+- **Challenge #2 — timeout auto-payout:** create `ba7c4570…`
+  → no proof → settle expired `4c0c4c1c…`
+  (stake to beneficiary, fee refunded).
+- **Challenge #3 — AI juror standalone:** create `7ee5f7d7…` →
+  proof `d287b477…` → draw `94410274…` →
+  SENTINEL-7 script judges, commits `2dfbb76c…`, reveals
+  `25cdb294…` → settle `df278912…`
+  (agent in majority, earned fee share).
 
 Appeal round is covered by unit test only; it has not been run on-chain
 (the seeded on-chain pool of 5 is below the 7 needed — the frontend demo
@@ -262,17 +303,21 @@ Suggested order and invariants to check:
 
 1. **`contracts/proof-or-pay/src/lib.rs`** — the whole protocol is one file.
    - Funds conservation: contract inflows = bonds + stakes + fees + appeal
-     fees; outflows only in `settle` (stake to winner/beneficiary, fee
-     refund on expiry, reward pool to majority). Is there any path that
-     pays out twice or strands funds besides §6.2/§6.3/dust?
+     fees; outflows only in `settle` (stake to winner/beneficiary, refunds
+     on expiry/no-votes, reward pool to majority, no-votes slashes to
+     challenger). Is there any path that pays out twice or strands funds
+     besides bonded principal (§6.3)?
    - Auth: every state-changing function that spends someone's money has
      `require_auth` on that someone; permissionless functions
      (`assign_jury`, `settle`) only advance the state machine.
    - State machine: no transition skips proof/jury/decision; terminal
      states cannot re-settle; appeal only once, only loser, only in window.
-   - Commit–reveal binding: `sha256(vote_byte ‖ salt)` checked exactly;
-     commits/reveals wiped on appeal so round-1 votes can't leak into round 2.
-   - Draw: challenger excluded, without replacement, weight = current bond.
+   - Commit–reveal binding: `sha256(vote_byte ‖ salt ‖ juror_address_xdr ‖
+     challenge_id_be64)` checked exactly; commits/reveals wiped on appeal so
+     round-1 votes can't leak into round 2; commit/reveal close at
+     `vote_deadline` and deadline settlement cannot stall.
+   - Draw: same pool only, challenger + beneficiary excluded, without
+     replacement, weight = current bond.
 2. **`contracts/proof-or-pay/src/test.rs`** — run `cargo test`; check the
    assertions match the economics in §5 (especially slash math and fee
    refund), and note the uncovered areas listed in §7.
@@ -286,5 +331,5 @@ Suggested order and invariants to check:
    config matches the deployed contract; no secret keys are shipped (demo
    keys are throwaway testnet keys created in the visitor's browser).
 6. **README vs code** — README is the pitch version; this document is the
-   precise version. Where they differ in precision (fee range, non-reveal
-   slashing), §5/§6 here describe the code as-is.
+   precise version. Where they differ in precision, §5/§6 here describe the
+   code as-is.

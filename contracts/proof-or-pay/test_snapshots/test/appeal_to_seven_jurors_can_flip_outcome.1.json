@@ -106,6 +106,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -172,6 +175,9 @@
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                },
+                {
+                  "u64": "42"
                 },
                 {
                   "i128": "500000000"
@@ -242,6 +248,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -308,6 +317,9 @@
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+                },
+                {
+                  "u64": "42"
                 },
                 {
                   "i128": "500000000"
@@ -378,6 +390,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -444,6 +459,9 @@
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
+                },
+                {
+                  "u64": "42"
                 },
                 {
                   "i128": "500000000"
@@ -514,6 +532,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -580,6 +601,9 @@
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA2ZMN"
+                },
+                {
+                  "u64": "42"
                 },
                 {
                   "i128": "500000000"
@@ -650,6 +674,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4BV5"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -699,6 +726,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "string": "Post an AI video every day for 7 days"
                 },
                 {
@@ -712,6 +742,9 @@
                 },
                 {
                   "u64": "60"
+                },
+                {
+                  "u64": "3600"
                 }
               ]
             }
@@ -791,7 +824,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "6c98868342cbd19af714483483f87348067a30a203281680c118fac333d2a77b"
+                  "bytes": "eb7c32835288c9546d0936eb16119cbf7a158d504e078a5fa2815279c30bf716"
                 }
               ]
             }
@@ -816,7 +849,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "6805693c5194d3a277cc5ae40de7549a57a823aa8c9b38d8f66dfde9cd4b6e39"
+                  "bytes": "cb2a01edcdad3b9b4c79497f756681e3c7dc21e38001abfb508224f8fd127c3a"
                 }
               ]
             }
@@ -841,7 +874,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "4bcd87853638f836704efaf665cbc3e9eff80640870721fde3fedf200b7ab0f5"
+                  "bytes": "ce95a25a85f28cf4698528413e537369b3e06f1d3bc6562ecaddd0915d18f31a"
                 }
               ]
             }
@@ -982,6 +1015,7 @@
       ]
     ],
     [],
+    [],
     [
       [
         "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
@@ -998,7 +1032,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "040a5a009f9b9d5e4771742174142e74fa2d3e0aaa3df5717f01ade338d75d0e"
+                  "bytes": "2cc8f3233ce9f14fdef25acfe1c3c3e8a01ff61051da362c284202eb9778f1be"
                 }
               ]
             }
@@ -1023,7 +1057,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "f7a9d8a7615e9b6c7a63b96ece8466fa256438832a6c9e0455a3a9fd4175b0b5"
+                  "bytes": "9ff8f46b121bd99e328f36d4ddeb4b81b6d5945142b686d373c6cf44f89d0fb3"
                 }
               ]
             }
@@ -1048,7 +1082,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "05c3da84ba675b6f0c1bdc936d9baff6b1bd63f4708fde9a9b19437b8885d421"
+                  "bytes": "7250ba61b5e0f70f259cc26cd679cdfa992ca580f2940d229a6fc48030650ac3"
                 }
               ]
             }
@@ -1073,7 +1107,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "205cd1905fe3ea8cf66b99eb5eacf543b2f803ab65de4c945523cfc287c7e2d9"
+                  "bytes": "c4127aafbeadb5b7a79b65a6512df91f7c59106839c536150068a49055c1834a"
                 }
               ]
             }
@@ -1098,7 +1132,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "f6c0d2b78da537fa4bd486250fc7da672acb522667b7b010a71a6e8e6be917db"
+                  "bytes": "034f008084b07e7abd8c46bfac3840e1eff934f689f2ee36c25b503fc95acf21"
                 }
               ]
             }
@@ -1123,7 +1157,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "57b7748a767ed0be0c73fd9e1ed11a18973020e6da1e3238ce93d4b684e625e8"
+                  "bytes": "a1913b1ee3e89c6fba02aa8e9696032f18ed65f3f3d8dd9dc54344709e020b80"
                 }
               ]
             }
@@ -1148,7 +1182,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "fe85a674d4f2b205aa8e35ccdbfc4f1e1cded25e3f81a2209d0562af0701ff3f"
+                  "bytes": "ae01767f97d2a552589dfe95105541091b30354f64040af51a346310fbf15e61"
                 }
               ]
             }
@@ -1666,6 +1700,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "appellant"
+                    },
+                    "val": {
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "beneficiary"
                     },
                     "val": {
@@ -1768,6 +1810,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "pool_id"
+                    },
+                    "val": {
+                      "u64": "42"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "proof_hash"
                     },
                     "val": {
@@ -1805,6 +1855,22 @@
                     "val": {
                       "u32": 4
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "vote_deadline"
+                    },
+                    "val": {
+                      "u64": "3600"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "vote_window_secs"
+                    },
+                    "val": {
+                      "u64": "3600"
+                    }
                   }
                 ]
               }
@@ -1839,7 +1905,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                     },
                     "val": {
-                      "bytes": "040a5a009f9b9d5e4771742174142e74fa2d3e0aaa3df5717f01ade338d75d0e"
+                      "bytes": "2cc8f3233ce9f14fdef25acfe1c3c3e8a01ff61051da362c284202eb9778f1be"
                     }
                   },
                   {
@@ -1847,7 +1913,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
                     },
                     "val": {
-                      "bytes": "f7a9d8a7615e9b6c7a63b96ece8466fa256438832a6c9e0455a3a9fd4175b0b5"
+                      "bytes": "9ff8f46b121bd99e328f36d4ddeb4b81b6d5945142b686d373c6cf44f89d0fb3"
                     }
                   },
                   {
@@ -1855,7 +1921,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
                     },
                     "val": {
-                      "bytes": "f6c0d2b78da537fa4bd486250fc7da672acb522667b7b010a71a6e8e6be917db"
+                      "bytes": "034f008084b07e7abd8c46bfac3840e1eff934f689f2ee36c25b503fc95acf21"
                     }
                   },
                   {
@@ -1863,7 +1929,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
                     },
                     "val": {
-                      "bytes": "fe85a674d4f2b205aa8e35ccdbfc4f1e1cded25e3f81a2209d0562af0701ff3f"
+                      "bytes": "ae01767f97d2a552589dfe95105541091b30354f64040af51a346310fbf15e61"
                     }
                   },
                   {
@@ -1871,7 +1937,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5"
                     },
                     "val": {
-                      "bytes": "205cd1905fe3ea8cf66b99eb5eacf543b2f803ab65de4c945523cfc287c7e2d9"
+                      "bytes": "c4127aafbeadb5b7a79b65a6512df91f7c59106839c536150068a49055c1834a"
                     }
                   },
                   {
@@ -1879,7 +1945,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA2ZMN"
                     },
                     "val": {
-                      "bytes": "05c3da84ba675b6f0c1bdc936d9baff6b1bd63f4708fde9a9b19437b8885d421"
+                      "bytes": "7250ba61b5e0f70f259cc26cd679cdfa992ca580f2940d229a6fc48030650ac3"
                     }
                   },
                   {
@@ -1887,7 +1953,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4BV5"
                     },
                     "val": {
-                      "bytes": "57b7748a767ed0be0c73fd9e1ed11a18973020e6da1e3238ce93d4b684e625e8"
+                      "bytes": "a1913b1ee3e89c6fba02aa8e9696032f18ed65f3f3d8dd9dc54344709e020b80"
                     }
                   }
                 ]
@@ -1995,6 +2061,9 @@
                     "symbol": "Verifier"
                   },
                   {
+                    "u64": "42"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                   }
                 ]
@@ -2061,6 +2130,9 @@
                 "vec": [
                   {
                     "symbol": "Verifier"
+                  },
+                  {
+                    "u64": "42"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
@@ -2131,6 +2203,9 @@
                     "symbol": "Verifier"
                   },
                   {
+                    "u64": "42"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
                   }
                 ]
@@ -2197,6 +2272,9 @@
                 "vec": [
                   {
                     "symbol": "Verifier"
+                  },
+                  {
+                    "u64": "42"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
@@ -2267,6 +2345,9 @@
                     "symbol": "Verifier"
                   },
                   {
+                    "u64": "42"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
                   }
                 ]
@@ -2333,6 +2414,9 @@
                 "vec": [
                   {
                     "symbol": "Verifier"
+                  },
+                  {
+                    "u64": "42"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
@@ -2403,6 +2487,9 @@
                     "symbol": "Verifier"
                   },
                   {
+                    "u64": "42"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5"
                   }
                 ]
@@ -2471,6 +2558,9 @@
                     "symbol": "Verifier"
                   },
                   {
+                    "u64": "42"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA2ZMN"
                   }
                 ]
@@ -2537,6 +2627,9 @@
                 "vec": [
                   {
                     "symbol": "Verifier"
+                  },
+                  {
+                    "u64": "42"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4BV5"
@@ -2605,6 +2698,9 @@
                 "vec": [
                   {
                     "symbol": "VerifierList"
+                  },
+                  {
+                    "u64": "42"
                   }
                 ]
               },
@@ -2644,7 +2740,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 200000
       },
       {
         "entry": {

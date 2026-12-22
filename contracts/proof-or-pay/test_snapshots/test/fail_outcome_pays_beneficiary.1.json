@@ -106,6 +106,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -172,6 +175,9 @@
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                },
+                {
+                  "u64": "42"
                 },
                 {
                   "i128": "500000000"
@@ -242,6 +248,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -308,6 +317,9 @@
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+                },
+                {
+                  "u64": "42"
                 },
                 {
                   "i128": "500000000"
@@ -378,6 +390,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -428,6 +443,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "string": "Post an AI video every day for 7 days"
                 },
                 {
@@ -441,6 +459,9 @@
                 },
                 {
                   "u64": "60"
+                },
+                {
+                  "u64": "3600"
                 }
               ]
             }
@@ -520,7 +541,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "6c98868342cbd19af714483483f87348067a30a203281680c118fac333d2a77b"
+                  "bytes": "524d641b236eda3ee2be342515645c949e611686d28221d3755392c028f39171"
                 }
               ]
             }
@@ -545,7 +566,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "6805693c5194d3a277cc5ae40de7549a57a823aa8c9b38d8f66dfde9cd4b6e39"
+                  "bytes": "cb2a01edcdad3b9b4c79497f756681e3c7dc21e38001abfb508224f8fd127c3a"
                 }
               ]
             }
@@ -570,7 +591,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "05c3da84ba675b6f0c1bdc936d9baff6b1bd63f4708fde9a9b19437b8885d421"
+                  "bytes": "3e6c631f15d17889d776181eb3ec1e1155c60c16db32fbd76f9b1e96ae5ad384"
                 }
               ]
             }
@@ -895,6 +916,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "appellant"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "beneficiary"
                     },
                     "val": {
@@ -985,6 +1012,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "pool_id"
+                    },
+                    "val": {
+                      "u64": "42"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "proof_hash"
                     },
                     "val": {
@@ -1022,6 +1057,22 @@
                     "val": {
                       "u32": 4
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "vote_deadline"
+                    },
+                    "val": {
+                      "u64": "3600"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "vote_window_secs"
+                    },
+                    "val": {
+                      "u64": "3600"
+                    }
                   }
                 ]
               }
@@ -1056,7 +1107,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                     },
                     "val": {
-                      "bytes": "6805693c5194d3a277cc5ae40de7549a57a823aa8c9b38d8f66dfde9cd4b6e39"
+                      "bytes": "cb2a01edcdad3b9b4c79497f756681e3c7dc21e38001abfb508224f8fd127c3a"
                     }
                   },
                   {
@@ -1064,7 +1115,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
                     },
                     "val": {
-                      "bytes": "05c3da84ba675b6f0c1bdc936d9baff6b1bd63f4708fde9a9b19437b8885d421"
+                      "bytes": "3e6c631f15d17889d776181eb3ec1e1155c60c16db32fbd76f9b1e96ae5ad384"
                     }
                   },
                   {
@@ -1072,7 +1123,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
                     },
                     "val": {
-                      "bytes": "6c98868342cbd19af714483483f87348067a30a203281680c118fac333d2a77b"
+                      "bytes": "524d641b236eda3ee2be342515645c949e611686d28221d3755392c028f39171"
                     }
                   }
                 ]
@@ -1148,6 +1199,9 @@
                     "symbol": "Verifier"
                   },
                   {
+                    "u64": "42"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                   }
                 ]
@@ -1214,6 +1268,9 @@
                 "vec": [
                   {
                     "symbol": "Verifier"
+                  },
+                  {
+                    "u64": "42"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
@@ -1284,6 +1341,9 @@
                     "symbol": "Verifier"
                   },
                   {
+                    "u64": "42"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
                   }
                 ]
@@ -1350,6 +1410,9 @@
                 "vec": [
                   {
                     "symbol": "Verifier"
+                  },
+                  {
+                    "u64": "42"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
@@ -1420,6 +1483,9 @@
                     "symbol": "Verifier"
                   },
                   {
+                    "u64": "42"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
                   }
                 ]
@@ -1486,6 +1552,9 @@
                 "vec": [
                   {
                     "symbol": "VerifierList"
+                  },
+                  {
+                    "u64": "42"
                   }
                 ]
               },
@@ -1513,7 +1582,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 200000
       },
       {
         "entry": {

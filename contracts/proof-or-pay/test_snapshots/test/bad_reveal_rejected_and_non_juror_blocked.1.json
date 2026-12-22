@@ -106,6 +106,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -172,6 +175,9 @@
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                },
+                {
+                  "u64": "42"
                 },
                 {
                   "i128": "500000000"
@@ -242,6 +248,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -308,6 +317,9 @@
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
+                },
+                {
+                  "u64": "42"
                 },
                 {
                   "i128": "500000000"
@@ -378,6 +390,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "i128": "500000000"
                 },
                 {
@@ -427,6 +442,9 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
                 },
                 {
+                  "u64": "42"
+                },
+                {
                   "string": "Post an AI video every day for 7 days"
                 },
                 {
@@ -440,6 +458,9 @@
                 },
                 {
                   "u64": "60"
+                },
+                {
+                  "u64": "3600"
                 }
               ]
             }
@@ -518,7 +539,7 @@
                   "u64": "1"
                 },
                 {
-                  "bytes": "f12806de71310eadb9662a74e74de42959124b6cbc8e69fe963e5a99cca459ce"
+                  "bytes": "a58ac2fb910f9ecfa9d3a7e471014f9ee0720221a869d64e44fb33a1c5dec81f"
                 }
               ]
             }
@@ -759,6 +780,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "appellant"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "beneficiary"
                     },
                     "val": {
@@ -849,6 +876,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "pool_id"
+                    },
+                    "val": {
+                      "u64": "42"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "proof_hash"
                     },
                     "val": {
@@ -886,6 +921,22 @@
                     "val": {
                       "u32": 2
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "vote_deadline"
+                    },
+                    "val": {
+                      "u64": "3600"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "vote_window_secs"
+                    },
+                    "val": {
+                      "u64": "3600"
+                    }
                   }
                 ]
               }
@@ -920,7 +971,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
                     },
                     "val": {
-                      "bytes": "f12806de71310eadb9662a74e74de42959124b6cbc8e69fe963e5a99cca459ce"
+                      "bytes": "a58ac2fb910f9ecfa9d3a7e471014f9ee0720221a869d64e44fb33a1c5dec81f"
                     }
                   }
                 ]
@@ -942,6 +993,9 @@
                 "vec": [
                   {
                     "symbol": "Verifier"
+                  },
+                  {
+                    "u64": "42"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
@@ -1012,6 +1066,9 @@
                     "symbol": "Verifier"
                   },
                   {
+                    "u64": "42"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
                   }
                 ]
@@ -1078,6 +1135,9 @@
                 "vec": [
                   {
                     "symbol": "Verifier"
+                  },
+                  {
+                    "u64": "42"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
@@ -1148,6 +1208,9 @@
                     "symbol": "Verifier"
                   },
                   {
+                    "u64": "42"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAATYON"
                   }
                 ]
@@ -1214,6 +1277,9 @@
                 "vec": [
                   {
                     "symbol": "Verifier"
+                  },
+                  {
+                    "u64": "42"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVAX5"
@@ -1282,6 +1348,9 @@
                 "vec": [
                   {
                     "symbol": "VerifierList"
+                  },
+                  {
+                    "u64": "42"
                   }
                 ]
               },
@@ -1309,7 +1378,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 4095
+        "live_until": 200000
       },
       {
         "entry": {

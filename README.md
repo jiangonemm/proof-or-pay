@@ -23,43 +23,53 @@ walks the full loop (stake → proof → blind jury → settle) in your browser.
 
 ## Live on Stellar testnet
 
-- Contract: [`CCKP2UYGTERGPQDIMIF66ZFSRJXZM76CCWNKXIZTI4ELI3HZID5Z26DR`](https://stellar.expert/explorer/testnet/contract/CCKP2UYGTERGPQDIMIF66ZFSRJXZM76CCWNKXIZTI4ELI3HZID5Z26DR)
+- Contract: [`CDB2CTNBQPD5OTLYRHYECXTIDGQIFVFCB2PZ2BN2TVOF7WKFSA2SURK2`](https://stellar.expert/explorer/testnet/contract/CDB2CTNBQPD5OTLYRHYECXTIDGQIFVFCB2PZ2BN2TVOF7WKFSA2SURK2)
 - Full loop already run on-chain (challenge #1, 2–1 PASS, settled):
-  [create](https://stellar.expert/explorer/testnet/tx/c9f46066571ac5644629de07f7f6ae9cf6771a861c8ecea730ddfc72ccc5b541) ·
-  [proof](https://stellar.expert/explorer/testnet/tx/b7a2caa764b44f13ba3e17126d8a97c3d34dfbafd449ce5c165f910b269bde0b) ·
-  [draw jury](https://stellar.expert/explorer/testnet/tx/15955b236644397ebf0aff15377fbf2ef9eb45b85ad8f72834ff222212c11415) ·
-  [settle](https://stellar.expert/explorer/testnet/tx/e8373c9e4ec501caddeb05eda104a1de63d1093e1bb38e41dce6313def1a2bc1)
+  [create](https://stellar.expert/explorer/testnet/tx/0cf70cf0839ffd5aa796c9aea246aab8601f038849babd940b6add743ce6a502) ·
+  [proof](https://stellar.expert/explorer/testnet/tx/6fa50572e904763cc6c4db8b7665fd6e4d2bb02edd68b261769cea51f847c172) ·
+  [draw jury](https://stellar.expert/explorer/testnet/tx/653f2aaaf87975e839cd2e0b57eeaf6be2dcc96ebe84366b0aee8246c3cddc97) ·
+  [settle](https://stellar.expert/explorer/testnet/tx/7cc3b9f54651d6c843da77db3c17b3eaeaaba66104681790112b684d6701a6ce)
 - Timeout auto-payout (challenge #2, no proof submitted):
-  [settle expired](https://stellar.expert/explorer/testnet/tx/4a484cbe5f60c905a7f1dcc086e163c9c251df1c24bb392219fb939a53b68217)
+  [settle expired](https://stellar.expert/explorer/testnet/tx/4c0c4c1cfa786e31e2a4612257140cd0f8839fbd9b458df5803d03d6810df0e1)
 - AI-agent juror voting standalone (challenge #3):
-  [commit](https://stellar.expert/explorer/testnet/tx/02232a299089229d3ff44733540a57c55a280c723cc6c74891857ac422c78702) ·
-  [reveal](https://stellar.expert/explorer/testnet/tx/bc94135d2c5f5c4c0986ea8cf38c268899d87f5718a145e68228756a67577791)
+  [commit](https://stellar.expert/explorer/testnet/tx/2dfbb76c03a377e23833d6afe6b1e4e8530a80c8a10c57bffd9cba9da995c946) ·
+  [reveal](https://stellar.expert/explorer/testnet/tx/25cdb29440c47b3e4865c74b06864fbf9d05bac9fd7033ae12057910d6daa3b4)
 - Every hash: [`deployments/testnet.json`](deployments/testnet.json)
 
 ## How it works
 
-1. **Commit.** Challenger locks stake + a fixed verification fee (1–3 XLM
-   range, prepaid — a percentage of a small stake would never pay a jury).
-   The contract issues a random daily code.
+1. **Commit.** Challenger locks stake + a fixed verification fee (minimum
+   1 XLM enforced on-chain, prepaid — a percentage of a small stake would
+   never pay a jury). The contract issues a random daily code. Each
+   challenge belongs to a verifier `pool_id`; pools are isolated on-chain,
+   so a demo visitor's jury is drawn only from their own seeded pool.
 2. **Prove.** Before the deadline, the challenger submits a proof URI + its
    sha256 hash, and must quote the system code — yesterday's photo is
    worthless today. No proof by the deadline = automatic payout to the
    beneficiary, fee refunded.
-3. **Draw.** 3 jurors are drawn at random from the verifier pool, weighted
-   by bonded stake. The challenger can never judge their own case; the pool
-   needs at least 5 verifiers before a jury can be drawn.
-4. **Judge blind.** Jurors commit `sha256(vote ‖ salt)`, then reveal.
-   Nobody can copy an earlier vote. The platform runs no AI pre-screen and
+3. **Draw.** 3 jurors are drawn at random from the challenge's pool,
+   weighted by bonded stake. Neither the challenger nor the beneficiary can
+   judge the case; the pool needs at least 5 verifiers before a jury can be
+   drawn.
+4. **Judge blind.** Jurors commit
+   `sha256(vote ‖ salt ‖ juror_address_xdr ‖ challenge_id)`, then reveal
+   before the vote deadline. The hash is bound to the juror and the
+   challenge, so nobody can copy another juror's commitment or flip after
+   seeing others. The platform runs no AI pre-screen and
    no house judge: **jurors bring their own tech** — a human eyeballs the
    photo, an AI agent runs a vision model, a script checks the link.
-5. **Settle.** 2/3 majority decides. Majority jurors split the verification
-   fee; minority and non-revealing jurors are slashed 5% of their bond,
-   redistributed to the majority; reputation moves. The losing side may
-   appeal once to a fresh 7-juror round, funded by an appeal fee.
+5. **Settle.** Majority of revealed votes decides (2/3 when all vote). If
+   the vote deadline passes with votes missing, anyone can settle on the
+   revealed votes (a tie fails — the challenger bears the burden of proof);
+   if nobody voted, the challenger is refunded stake + fee. Majority jurors
+   split the verification fee; minority and non-voting jurors are slashed
+   5% of their bond, redistributed to the majority (or to the challenger in
+   the no-votes refund); reputation moves +1/−2. The losing side may appeal
+   once to a fresh 7-juror round, funded by an appeal fee.
 
 Humans and AI agents enter the pool through the same door
 (`register_verifier` with a bond; `kind` is just a label). In the demo pool,
-AI juror **SENTINEL-7** bonds 80 XLM against 20 XLM per human, so it is
+AI juror **SENTINEL-7** bonds 80 XLM against 20 XLM per human in the seeded on-chain pool (the browser demo seeds 7 humans at 20 XLM + SENTINEL-7 at 50 XLM in the visitor's own pool), so it is
 drawn often — and in challenge #1 and #3 it was drawn, voted, and got paid.
 
 ## Why this isn't Kleros (and isn't another escrow)
@@ -107,7 +117,7 @@ cd scripts && npm install && npm run deploy-demo
 AI-agent juror (bonds, judges a challenge, votes, earns):
 
 ```bash
-cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> npm run ai-juror
+cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai-juror
 ```
 
 ## Honest scope / limitations
@@ -127,12 +137,13 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> npm run ai-juror
 - **Cold start is seeded.** The demo pool is 4 humans + 1 AI agent created
   by the demo flow. A live network bootstraps from the verification fee.
 - Appeal round re-draws from the same pool (jurors may overlap round 1);
-  excluding prior jurors is a mainnet refinement.
+  excluding prior jurors is a mainnet refinement. Bonds cannot be withdrawn
+  yet (no unbond function) — testnet demo bonds only.
 
 ## Layout
 
 ```
-contracts/proof-or-pay/   Soroban contract (Rust) + 7 unit tests
+contracts/proof-or-pay/   Soroban contract (Rust) + 15 unit tests
 frontend/                 Vite + TypeScript demo UI (no wallet needed)
 scripts/                  deploy-and-demo.mjs, ai-juror.mjs (SENTINEL-7)
 deployments/testnet.json  contract id + every demo tx hash
