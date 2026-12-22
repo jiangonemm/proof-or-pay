@@ -340,6 +340,8 @@ export const chain = {
     durationSecs: number,
     appealWindowSecs: number,
     voteWindowSecs: number,
+    acceptWindowSecs: number,
+    objectionWindowSecs: number,
     opts?: InvokeOptions,
   ) {
     return invoke(
@@ -354,6 +356,8 @@ export const chain = {
         argU64(durationSecs),
         argU64(appealWindowSecs),
         argU64(voteWindowSecs),
+        argU64(acceptWindowSecs),
+        argU64(objectionWindowSecs),
       ],
       signer,
       opts,
@@ -367,8 +371,14 @@ export const chain = {
       opts,
     );
   },
-  assignJury(signer: Keypair, challengeId: number, opts?: InvokeOptions) {
-    return invoke('assign_jury', [argU64(challengeId)], signer, opts);
+  acceptChallenge(signer: Keypair, challengeId: number, opts?: InvokeOptions) {
+    return invoke('accept_challenge', [argAddress(signer.publicKey()), argU64(challengeId)], signer, opts);
+  },
+  declineChallenge(signer: Keypair, challengeId: number, opts?: InvokeOptions) {
+    return invoke('decline_challenge', [argAddress(signer.publicKey()), argU64(challengeId)], signer, opts);
+  },
+  objectToProof(signer: Keypair, challengeId: number, opts?: InvokeOptions) {
+    return invoke('object_to_proof', [argAddress(signer.publicKey()), argU64(challengeId)], signer, opts);
   },
   commitVote(signer: Keypair, challengeId: number, commitHash: string, opts?: InvokeOptions) {
     return invoke('commit_vote', [argAddress(signer.publicKey()), argU64(challengeId), argBytes(hexToBytes(commitHash))], signer, opts);

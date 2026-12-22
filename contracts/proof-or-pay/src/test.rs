@@ -88,15 +88,19 @@ fn create_and_prove_in_pool(s: &Setup, pool_id: u64, duration: u64, vote_window:
         &duration,
         &60,
         &vote_window,
+        &3600,
+        &600,
     );
     let ch = s.client.get_challenge(&id);
     assert_eq!(ch.pool_id, pool_id);
     assert_eq!(ch.vote_window_secs, vote_window);
+    assert_eq!(ch.status, STATUS_PENDING_ACCEPTANCE);
+    s.client.accept_challenge(&s.beneficiary, &id);
     s.client.submit_proof(
         &s.challenger,
         &id,
         &BytesN::from_array(&s.env, &[7u8; 32]),
-        &String::from_str(&s.env, "https://example.com/proof-day1"),
+        &String::from_str(&s.env, "pop-photo://sha256/proof-day1"),
         &ch.code,
     );
     id
@@ -132,7 +136,7 @@ fn full_loop_pass_returns_stake_and_pays_jury() {
     let s = setup(5);
     let before = s.token.balance(&s.challenger);
     let id = create_and_prove(&s, 3600);
-    let jury = s.client.assign_jury(&id);
+    let jury = s.client.object_to_proof(&s.beneficiary, &id);
     assert_eq!(jury.len(), 3);
     assert!(!jury.contains(&s.challenger));
     assert!(!jury.contains(&s.beneficiary));
@@ -147,8 +151,9 @@ fn full_loop_pass_returns_stake_and_pays_jury() {
     s.env.ledger().with_mut(|l| l.timestamp += 61);
     assert_eq!(s.client.settle(&id), OUTCOME_PASS);
 
-    // Stake back; only the 2 XLM verification fee is spent.
-    assert_eq!(s.token.balance(&s.challenger), before - 2 * XLM);
+    // Stake and fee deposit back: the objecting beneficiary lost and
+    // her deposit paid the jury.
+    assert_eq!(s.token.balance(&s.challenger), before);
     // Majority jurors earned fee + slash share; minority was slashed.
     let minority = &ch.jury.get(2).unwrap();
     let v = s.client.get_verifier(&POOL, minority);
@@ -163,7 +168,7 @@ fn fail_outcome_pays_beneficiary() {
     let s = setup(5);
     let ben_before = s.token.balance(&s.beneficiary);
     let id = create_and_prove(&s, 3600);
-    s.client.assign_jury(&id);
+    s.client.object_to_proof(&s.beneficiary, &id);
     vote_all(&s, id, &[false, false, true]);
     s.env.ledger().with_mut(|l| l.timestamp += 61);
     assert_eq!(s.client.settle(&id), OUTCOME_FAIL);
@@ -185,7 +190,10 @@ fn no_proof_by_deadline_auto_pays() {
         &3600,
         &60,
         &VOTE_WINDOW,
+        &3600,
+        &600,
     );
+    s.client.accept_challenge(&s.beneficiary, &id);
     assert!(s.client.try_settle(&id).is_err()); // too early
     s.env.ledger().with_mut(|l| l.timestamp += 3601);
     assert_eq!(s.client.settle(&id), OUTCOME_FAIL);
@@ -211,12 +219,15 @@ fn wrong_code_rejected() {
         &3600,
         &60,
         &VOTE_WINDOW,
+        &3600,
+        &600,
     );
+    s.client.accept_challenge(&s.beneficiary, &id);
     let res = s.client.try_submit_proof(
         &s.challenger,
         &id,
         &BytesN::from_array(&s.env, &[1u8; 32]),
-        &String::from_str(&s.env, "https://example.com/old-photo"),
+        &String::from_str(&s.env, "pop-photo://sha256/old-photo"),
         &String::from_str(&s.env, "XXXX"),
     );
     assert!(res.is_err());
@@ -226,14 +237,14 @@ fn wrong_code_rejected() {
 fn pool_too_small_blocks_jury() {
     let s = setup(4);
     let id = create_and_prove(&s, 3600);
-    assert!(s.client.try_assign_jury(&id).is_err());
+    assert!(s.client.try_object_to_proof(&s.beneficiary, &id).is_err());
 }
 
 #[test]
 fn bad_reveal_rejected_and_non_juror_blocked() {
     let s = setup(5);
     let id = create_and_prove(&s, 3600);
-    let jury = s.client.assign_jury(&id);
+    let jury = s.client.object_to_proof(&s.beneficiary, &id);
     let juror = jury.get(0).unwrap();
     s.client
         .commit_vote(&juror, &id, &commit_hash(&s.env, &juror, id, true, &[9u8; 8]));
@@ -259,7 +270,7 @@ fn bad_reveal_rejected_and_non_juror_blocked() {
 fn appeal_to_seven_jurors_can_flip_outcome() {
     let s = setup(9);
     let id = create_and_prove(&s, 3600);
-    s.client.assign_jury(&id);
+    s.client.object_to_proof(&s.beneficiary, &id);
     vote_all(&s, id, &[false, false, false]);
     assert_eq!(s.client.get_challenge(&id).outcome, OUTCOME_FAIL);
 
@@ -298,11 +309,11 @@ fn pool_isolation() {
 
     // Pool C is below MIN_POOL even though other pools are full.
     let id_c = create_and_prove_in_pool(&s, POOL_C, 3600, VOTE_WINDOW);
-    assert!(s.client.try_assign_jury(&id_c).is_err());
+    assert!(s.client.try_object_to_proof(&s.beneficiary, &id_c).is_err());
 
     // Pool A challenge draws only pool A members.
     let id_a = create_and_prove(&s, 3600);
-    let jury_a = s.client.assign_jury(&id_a);
+    let jury_a = s.client.object_to_proof(&s.beneficiary, &id_a);
     for juror in jury_a.iter() {
         assert!(s.verifiers.contains(&juror));
         assert!(!pool_b.contains(&juror));
@@ -310,7 +321,7 @@ fn pool_isolation() {
 
     // Pool B challenge draws only pool B members.
     let id_b = create_and_prove_in_pool(&s, POOL_B, 3600, VOTE_WINDOW);
-    let jury_b = s.client.assign_jury(&id_b);
+    let jury_b = s.client.object_to_proof(&s.beneficiary, &id_b);
     for juror in jury_b.iter() {
         assert!(pool_b.contains(&juror));
         assert!(!s.verifiers.contains(&juror));
@@ -322,7 +333,7 @@ fn non_reveal_deadline_settles() {
     let s = setup(5);
     let before = s.token.balance(&s.challenger);
     let id = create_and_prove_in_pool(&s, POOL, 3600, 100);
-    let jury = s.client.assign_jury(&id);
+    let jury = s.client.object_to_proof(&s.beneficiary, &id);
     let (j0, j1, j2) = (
         jury.get(0).unwrap(),
         jury.get(1).unwrap(),
@@ -348,7 +359,7 @@ fn non_reveal_deadline_settles() {
     // Revealed majority (1-0 pass) decides; challenger gets stake back.
     assert_eq!(s.client.settle(&id), OUTCOME_PASS);
     assert_eq!(s.client.get_challenge(&id).status, STATUS_SETTLED);
-    assert_eq!(s.token.balance(&s.challenger), before - 2 * XLM);
+    assert_eq!(s.token.balance(&s.challenger), before);
 
     // Non-revealers slashed 5%, reputation -2, cases +1.
     for juror in [&j1, &j2] {
@@ -369,7 +380,7 @@ fn deadline_tie_fails() {
     let s = setup(5);
     let ben_before = s.token.balance(&s.beneficiary);
     let id = create_and_prove_in_pool(&s, POOL, 3600, 100);
-    let jury = s.client.assign_jury(&id);
+    let jury = s.client.object_to_proof(&s.beneficiary, &id);
     commit_and_reveal(&s, id, &jury.get(0).unwrap(), true, &[1u8; 8]);
     commit_and_reveal(&s, id, &jury.get(1).unwrap(), false, &[2u8; 8]);
     // Third juror never votes; 1-1 tie after the deadline = fail.
@@ -384,7 +395,7 @@ fn no_votes_refunds_challenger() {
     let before = s.token.balance(&s.challenger);
     let ben_before = s.token.balance(&s.beneficiary);
     let id = create_and_prove_in_pool(&s, POOL, 3600, 100);
-    let jury = s.client.assign_jury(&id);
+    let jury = s.client.object_to_proof(&s.beneficiary, &id);
     assert!(s.client.try_settle(&id).is_err()); // vote window still open
     s.env.ledger().with_mut(|l| l.timestamp += 101);
 
@@ -410,7 +421,7 @@ fn appeal_no_votes_refunds_appellant() {
     let s = setup(9);
     let before = s.token.balance(&s.challenger);
     let id = create_and_prove_in_pool(&s, POOL, 3600, 100);
-    s.client.assign_jury(&id);
+    s.client.object_to_proof(&s.beneficiary, &id);
     vote_all(&s, id, &[false, false, false]);
     // Challenger loses round 1 and funds the appeal; appeal jury silent.
     let jury = s.client.appeal(&s.challenger, &id, &(3 * XLM));
@@ -434,7 +445,7 @@ fn appeal_no_votes_refunds_appellant() {
 fn copied_commit_hash_rejected() {
     let s = setup(5);
     let id = create_and_prove(&s, 3600);
-    let jury = s.client.assign_jury(&id);
+    let jury = s.client.object_to_proof(&s.beneficiary, &id);
     let a = jury.get(0).unwrap();
     let b = jury.get(1).unwrap();
     // A commits; B copies A's commitment bytes verbatim.
@@ -460,7 +471,7 @@ fn beneficiary_excluded_from_jury() {
         .register_verifier(&s.beneficiary, &POOL, &(50 * XLM), &KIND_HUMAN);
     assert_eq!(s.client.get_verifiers(&POOL).len(), 5);
     let id = create_and_prove(&s, 3600);
-    let jury = s.client.assign_jury(&id);
+    let jury = s.client.object_to_proof(&s.beneficiary, &id);
     assert_eq!(jury.len(), 3);
     assert!(!jury.contains(&s.beneficiary));
     assert!(!jury.contains(&s.challenger));
@@ -486,6 +497,8 @@ fn invalid_parameters_rejected() {
             &3600,
             &60,
             &VOTE_WINDOW,
+            &3600,
+            &600,
         )
         .is_err());
     // Beneficiary == challenger.
@@ -501,6 +514,8 @@ fn invalid_parameters_rejected() {
             &3600,
             &60,
             &VOTE_WINDOW,
+            &3600,
+            &600,
         )
         .is_err());
     // Zero vote window.
@@ -516,6 +531,8 @@ fn invalid_parameters_rejected() {
             &3600,
             &60,
             &0,
+            &3600,
+            &600,
         )
         .is_err());
     // Bond below the 1 XLM minimum.
@@ -536,3 +553,97 @@ fn invalid_parameters_rejected() {
     assert_eq!(s.client.get_verifier(&POOL, &poor).stake, XLM);
 }
 
+
+fn create_only(s: &Setup) -> u64 {
+    s.client.create_challenge(
+        &s.challenger,
+        &s.beneficiary,
+        &POOL,
+        &String::from_str(&s.env, "Ship it by Friday"),
+        &(20 * XLM),
+        &(2 * XLM),
+        &3600,
+        &60,
+        &VOTE_WINDOW,
+        &3600,
+        &600,
+    )
+}
+
+#[test]
+fn decline_refunds_everything() {
+    let s = setup(5);
+    let before = s.token.balance(&s.challenger);
+    let id = create_only(&s);
+    // Only the named beneficiary may accept or decline.
+    assert!(s.client.try_accept_challenge(&s.challenger, &id).is_err());
+    assert!(s.client.try_decline_challenge(&s.challenger, &id).is_err());
+    // Proof before acceptance is rejected.
+    let ch = s.client.get_challenge(&id);
+    assert!(s
+        .client
+        .try_submit_proof(
+            &s.challenger,
+            &id,
+            &BytesN::from_array(&s.env, &[7u8; 32]),
+            &String::from_str(&s.env, "pop-photo://sha256/proof"),
+            &ch.code,
+        )
+        .is_err());
+    s.client.decline_challenge(&s.beneficiary, &id);
+    assert_eq!(s.client.get_challenge(&id).status, STATUS_DECLINED);
+    assert_eq!(s.token.balance(&s.challenger), before);
+}
+
+#[test]
+fn never_accepted_refunds_after_accept_deadline() {
+    let s = setup(5);
+    let before = s.token.balance(&s.challenger);
+    let id = create_only(&s);
+    assert!(s.client.try_settle(&id).is_err()); // accept window open
+    s.env.ledger().with_mut(|l| l.timestamp += 3601);
+    // Too late to accept now.
+    assert!(s.client.try_accept_challenge(&s.beneficiary, &id).is_err());
+    s.client.settle(&id);
+    assert_eq!(s.client.get_challenge(&id).status, STATUS_DECLINED);
+    assert_eq!(s.token.balance(&s.challenger), before);
+}
+
+#[test]
+fn proof_passes_by_default_without_objection() {
+    let s = setup(5);
+    let before = s.token.balance(&s.challenger);
+    let ben_before = s.token.balance(&s.beneficiary);
+    let id = create_and_prove(&s, 3600);
+    // Objection window still open: cannot settle yet, and only the
+    // beneficiary may object.
+    assert!(s.client.try_settle(&id).is_err());
+    assert!(s.client.try_object_to_proof(&s.challenger, &id).is_err());
+    s.env.ledger().with_mut(|l| l.timestamp += 601);
+    // Window closed: objection no longer possible.
+    assert!(s.client.try_object_to_proof(&s.beneficiary, &id).is_err());
+    assert_eq!(s.client.settle(&id), OUTCOME_PASS);
+    let ch = s.client.get_challenge(&id);
+    assert_eq!(ch.status, STATUS_SETTLED);
+    assert!(ch.jury.is_empty()); // no jury ever sat
+    // Stake + fee deposit fully refunded; beneficiary untouched.
+    assert_eq!(s.token.balance(&s.challenger), before);
+    assert_eq!(s.token.balance(&s.beneficiary), ben_before);
+}
+
+#[test]
+fn objection_loser_pays_jury_both_ways() {
+    // Jury says FAIL: challenger's deposit pays jury, beneficiary's
+    // objection deposit is refunded on top of the stake.
+    let s = setup(5);
+    let ben_before = s.token.balance(&s.beneficiary);
+    let chal_before = s.token.balance(&s.challenger);
+    let id = create_and_prove(&s, 3600);
+    s.client.object_to_proof(&s.beneficiary, &id);
+    assert_eq!(s.token.balance(&s.beneficiary), ben_before - 2 * XLM);
+    vote_all(&s, id, &[false, false, false]);
+    s.env.ledger().with_mut(|l| l.timestamp += 61);
+    assert_eq!(s.client.settle(&id), OUTCOME_FAIL);
+    assert_eq!(s.token.balance(&s.beneficiary), ben_before + 20 * XLM);
+    assert_eq!(s.token.balance(&s.challenger), chal_before - 22 * XLM);
+}

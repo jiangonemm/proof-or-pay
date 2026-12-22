@@ -1,5 +1,5 @@
 // Challenge #3: the AI-agent juror (SENTINEL-7) works standalone.
-// Creates a challenge in the demo pool, submits proof, draws a jury
+// Creates a challenge in the demo pool, friend accepts, proof, friend objects (jury convenes)
 // (retrying with a fresh challenge until SENTINEL-7 is drawn — the
 // abandoned rounds settle via the no-votes deadline refund), then runs
 // scripts/ai-juror.mjs as a separate process to judge + vote, has the
@@ -32,15 +32,17 @@ for (let attempt = 1; attempt <= 6 && !record; attempt++) {
   const created = await sendTx(challenger, invoke(CONTRACT_ID, "create_challenge", [
     addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
     str("Gym at 6am — AI juror on duty"), i128(15n * XLM), i128(2n * XLM),
-    u64(3600), u64(10), u64(120),
+    u64(3600), u64(10), u64(120), u64(3600), u64(3600),
   ]), `create challenge (attempt ${attempt})`);
   const id = BigInt(created.value);
+  await sendTx(beneficiary, invoke(CONTRACT_ID, "accept_challenge",
+    [addr(beneficiary.publicKey()), u64(id)]), "friend accepts");
   let ch = await readContract(CONTRACT_ID, "get_challenge", [u64(id)], challenger.publicKey());
-  const proofUri = `https://example.com/proof/gym?code=${ch.code}`;
+  const proofUri = `https://github.com/jiangonemm/proof-or-pay#proof-gym-code-${ch.code}`;
   const proof = await sendTx(challenger, invoke(CONTRACT_ID, "submit_proof", [
     addr(challenger.publicKey()), u64(id), bytesN32(sha256(proofUri)), str(proofUri), str(ch.code),
   ]), "submit proof");
-  const juryTx = await sendTx(deployer, invoke(CONTRACT_ID, "assign_jury", [u64(id)]), "draw jury");
+  const juryTx = await sendTx(beneficiary, invoke(CONTRACT_ID, "object_to_proof", [addr(beneficiary.publicKey()), u64(id)]), "friend objects -> jury convenes");
   ch = await readContract(CONTRACT_ID, "get_challenge", [u64(id)], challenger.publicKey());
   console.log("jury:", ch.jury);
   if (!ch.jury.includes(aiJuror.publicKey())) {
@@ -49,7 +51,7 @@ for (let attempt = 1; attempt <= 6 && !record; attempt++) {
     await sendTx(deployer, invoke(CONTRACT_ID, "settle", [u64(id)]), "no-votes deadline refund");
     continue;
   }
-  record = { id: Number(id), create: created.hash, submitProof: proof.hash, assignJury: juryTx.hash, jury: ch.jury };
+  record = { id: Number(id), create: created.hash, submitProof: proof.hash, objectToProof: juryTx.hash, jury: ch.jury };
 
   // SENTINEL-7 judges and votes as its own process.
   const out = execFileSync("node", [new URL("./ai-juror.mjs", import.meta.url).pathname], {

@@ -1,10 +1,12 @@
-// Deploy Proof or Pay to Stellar testnet and run the full loop on-chain:
-// register jury pool POOL_ID (default 1; 4 humans + 1 AI agent) ->
-// create challenge in that pool ->
-// submit proof with system code -> draw jury -> commit-reveal blind
-// votes -> settle; then a second challenge that expires with no proof
-// and auto-pays. Records contract id + tx hashes to
-// deployments/testnet.json. Testnet only, throwaway accounts in .env.
+// Deploy Proof or Pay to Stellar testnet and run the loops on-chain:
+// register jury pool POOL_ID (default 1; 4 humans + 1 AI agent), then
+//  #1 beneficiary accepts -> proof -> beneficiary objects -> jury
+//     blind-votes 2-1 pass -> settle (objector's deposit pays jury)
+//  #2 accepted, no proof, expires, auto-pays beneficiary
+//  #3 accepted -> proof -> no objection -> passes by default, refund
+//  #4 beneficiary declines -> full refund
+// Records contract id + tx hashes to deployments/testnet.json.
+// Testnet only, throwaway accounts in .env.
 import { Address, Operation, nativeToScVal } from "@stellar/stellar-sdk";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import {
@@ -60,18 +62,24 @@ const goal = "Post an AI video every day for 7 days — day 1 proof";
 const created = await sendTx(challenger, invoke(C, "create_challenge", [
   addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID), str(goal),
   i128(20n * XLM), i128(2n * XLM), u64(3600), u64(20), u64(VOTE_WINDOW_SECS),
-]), "create challenge #1 (stake 20 + fee 2 XLM)");
+  u64(3600), u64(3600),
+]), "create challenge #1 (stake 20 + fee deposit 2 XLM)");
+record.txs.acceptChallenge = (await sendTx(beneficiary, invoke(C, "accept_challenge",
+  [addr(beneficiary.publicKey()), u64(BigInt(created.value))]),
+  "beneficiary accepts challenge #1")).hash;
 record.txs.createChallenge = created.hash;
 const id1 = BigInt(created.value);
 let ch = await readContract(C, "get_challenge", [u64(id1)], challenger.publicKey());
 console.log("system code:", ch.code);
-const proofUri = `https://example.com/proof/day1?code=${ch.code}`;
+const proofUri = `https://github.com/jiangonemm/proof-or-pay#proof-day1-code-${ch.code}`;
 record.txs.submitProof = (await sendTx(challenger, invoke(C, "submit_proof", [
   addr(challenger.publicKey()), u64(id1), bytesN32(sha256(proofUri)), str(proofUri), str(ch.code),
 ]), "submit proof with system code")).hash;
 
-const juryTx = await sendTx(deployer, invoke(C, "assign_jury", [u64(id1)]), "draw jury (stake-weighted)");
-record.txs.assignJury = juryTx.hash;
+const juryTx = await sendTx(beneficiary, invoke(C, "object_to_proof",
+  [addr(beneficiary.publicKey()), u64(id1)]),
+  "beneficiary objects -> jury convenes (stake-weighted draw)");
+record.txs.objectToProof = juryTx.hash;
 ch = await readContract(C, "get_challenge", [u64(id1)], challenger.publicKey());
 console.log("jury:", ch.jury);
 const byAddress = new Map(pool.map((p) => [p.kp.publicKey(), p]));
@@ -101,15 +109,50 @@ record.challenge1 = { id: Number(id1), goal, code: ch.code, jury: ch.jury, outco
 const created2 = await sendTx(challenger, invoke(C, "create_challenge", [
   addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
   str("Gym at 6am tomorrow"), i128(10n * XLM), i128(1n * XLM), u64(15), u64(20),
-  u64(VOTE_WINDOW_SECS),
-]), "create challenge #2 (15s, will expire)");
+  u64(VOTE_WINDOW_SECS), u64(3600), u64(3600),
+]), "create challenge #2 (15s after accept, will expire)");
 record.txs.createChallenge2 = created2.hash;
 const id2 = BigInt(created2.value);
+record.txs.acceptChallenge2 = (await sendTx(beneficiary, invoke(C, "accept_challenge",
+  [addr(beneficiary.publicKey()), u64(id2)]), "beneficiary accepts challenge #2")).hash;
 console.log("waiting for challenge #2 to expire…");
 await sleep(20_000);
 record.txs.settleExpired = (await sendTx(deployer, invoke(C, "settle", [u64(id2)]),
   "settle expired challenge #2 (auto-payout)")).hash;
 record.challenge2 = { id: Number(id2), outcome: "expired-paid" };
+
+// 6. Challenge 3: proof passes by default (no objection, no jury)
+const created3 = await sendTx(challenger, invoke(C, "create_challenge", [
+  addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
+  str("Read 30 pages tonight"), i128(10n * XLM), i128(1n * XLM), u64(3600), u64(20),
+  u64(VOTE_WINDOW_SECS), u64(3600), u64(15),
+]), "create challenge #3 (15s objection window)");
+record.txs.createChallenge3 = created3.hash;
+const id3 = BigInt(created3.value);
+record.txs.acceptChallenge3 = (await sendTx(beneficiary, invoke(C, "accept_challenge",
+  [addr(beneficiary.publicKey()), u64(id3)]), "beneficiary accepts challenge #3")).hash;
+const ch3 = await readContract(C, "get_challenge", [u64(id3)], challenger.publicKey());
+const proof3 = `https://github.com/jiangonemm/proof-or-pay#proof-reading-code-${ch3.code}`;
+record.txs.submitProof3 = (await sendTx(challenger, invoke(C, "submit_proof", [
+  addr(challenger.publicKey()), u64(id3), bytesN32(sha256(proof3)), str(proof3), str(ch3.code),
+]), "submit proof #3")).hash;
+console.log("waiting out 15s objection window (no objection)…");
+await sleep(20_000);
+record.txs.settleDefaultPass = (await sendTx(deployer, invoke(C, "settle", [u64(id3)]),
+  "settle challenge #3 (default pass, full refund)")).hash;
+record.challenge3 = { id: Number(id3), outcome: "default-pass" };
+
+// 7. Challenge 4: beneficiary declines, full refund
+const created4 = await sendTx(challenger, invoke(C, "create_challenge", [
+  addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
+  str("No sugar for a week"), i128(10n * XLM), i128(1n * XLM), u64(3600), u64(20),
+  u64(VOTE_WINDOW_SECS), u64(3600), u64(3600),
+]), "create challenge #4 (will be declined)");
+record.txs.createChallenge4 = created4.hash;
+const id4 = BigInt(created4.value);
+record.txs.declineChallenge4 = (await sendTx(beneficiary, invoke(C, "decline_challenge",
+  [addr(beneficiary.publicKey()), u64(id4)]), "beneficiary declines challenge #4")).hash;
+record.challenge4 = { id: Number(id4), outcome: "declined-refunded" };
 
 mkdirSync(new URL("../deployments", import.meta.url), { recursive: true });
 writeFileSync(new URL("../deployments/testnet.json", import.meta.url), JSON.stringify(record, null, 2));

@@ -1,30 +1,37 @@
 #![no_std]
-//! Proof or Pay — commitment stakes verified by a randomly drawn jury.
+//! Proof or Pay — a friend watches your commitment; a jury only sits
+//! when someone objects.
 //!
-//! A challenger locks a commitment stake plus a fixed verification fee
-//! (at least [`MIN_FEE`]) against a verifier pool identified by
-//! `pool_id`. Pools are fully isolated: verifiers bond into one pool
-//! (at least [`MIN_BOND`]), and a challenge only ever draws jurors from
-//! its own pool, so unrelated visitors sharing the contract can never
-//! be drawn into — or stall — someone else's challenge. The system
-//! issues a daily code; the challenger submits proof (hash + URI)
-//! containing that code before the deadline. A jury of 3 verifiers
-//! (humans and AI agents in the same pool, each bringing their own
-//! verification tech) is drawn at random, weighted by bonded stake,
-//! always excluding both the challenger and the beneficiary. Jurors
-//! vote blind via commit-reveal within `vote_window_secs` of being
-//! assigned; the commit hash is bound to the juror's address and the
-//! challenge id, so a copied commitment cannot be revealed by anyone
-//! else. A majority of the revealed votes decides whether the stake
-//! returns to the challenger or pays out to the beneficiary (a tie
-//! fails — the challenger carries the burden of proof). If the vote
-//! deadline passes with votes missing, anyone can settle: the revealed
-//! majority still decides and non-voters are slashed; if nobody
-//! revealed at all, the challenger is refunded stake + fee (plus the
-//! appeal fee to the appellant in an appeal round) and the whole jury
-//! is slashed to the challenger. No proof before the deadline means
-//! automatic payout — nobody has to chase anyone. The losing side may
-//! appeal once to a 7-juror round drawn from the same pool.
+//! A challenger locks a commitment stake plus a jury-fee deposit (at
+//! least [`MIN_FEE`]) naming a beneficiary — the friend who watches.
+//! The challenge only takes effect when the beneficiary accepts it;
+//! declining (or never accepting) refunds everything. The system
+//! issues a code; the challenger submits proof (hash + URI) containing
+//! that code before the deadline. Proof passes by default: if the
+//! beneficiary does not object within the objection window, stake and
+//! deposit return to the challenger and no jury ever sits. Only an
+//! objection convenes a jury: the beneficiary posts a matching fee
+//! deposit, and 3 verifiers (humans and AI agents in the same pool,
+//! each bringing their own verification tech) are drawn at random,
+//! weighted by bonded stake, always excluding both parties. The
+//! losing side's fee deposit pays the jury; the winner's deposit is
+//! refunded. Jurors vote blind via commit-reveal; the commit hash is
+//! bound to the juror's address and the challenge id. A majority of
+//! revealed votes decides (a tie fails — the challenger carries the
+//! burden of proof). If the vote deadline passes with votes missing,
+//! anyone can settle: the revealed majority still decides and
+//! non-voters are slashed; if nobody revealed, all deposits and the
+//! stake are refunded and the jury is slashed to the challenger. No
+//! proof before the deadline means automatic payout to the
+//! beneficiary. The losing side may appeal once to a 7-juror round;
+//! the appellant's appeal-fee deposit likewise only pays the jury if
+//! the appellant ultimately loses.
+//!
+//! Pools (`pool_id`) are fully isolated: verifiers bond into one pool
+//! (at least [`MIN_BOND`]) and a challenge only draws from its own
+//! pool, so unrelated visitors can never be drawn into — or stall —
+//! someone else's challenge. The demo gives each visitor a private
+//! pool for convenience; production is one public pool.
 //!
 //! Honest limitations (testnet MVP): jury randomness uses Soroban's
 //! built-in PRNG whose seed is public; a mainnet deployment should use
@@ -36,12 +43,20 @@ use soroban_sdk::{
     Address, Bytes, BytesN, Env, Map, String, Vec,
 };
 
-pub const STATUS_OPEN: u32 = 0;
+/// Created, waiting for the beneficiary to accept.
+pub const STATUS_PENDING_ACCEPTANCE: u32 = 0;
+/// Proof in; passes by default unless the beneficiary objects in time.
 pub const STATUS_PROOF_SUBMITTED: u32 = 1;
+/// Objection filed; jury drawn and voting.
 pub const STATUS_JURY_ASSIGNED: u32 = 2;
 pub const STATUS_DECIDED: u32 = 3;
 pub const STATUS_SETTLED: u32 = 4;
+/// Accepted but no proof by the deadline; stake paid to beneficiary.
 pub const STATUS_EXPIRED_PAID: u32 = 5;
+/// Beneficiary accepted; waiting for proof.
+pub const STATUS_ACTIVE: u32 = 6;
+/// Beneficiary declined (or never accepted); fully refunded.
+pub const STATUS_DECLINED: u32 = 7;
 
 pub const OUTCOME_UNDECIDED: u32 = 0;
 pub const OUTCOME_PASS: u32 = 1;
@@ -89,6 +104,8 @@ pub enum Error {
     VerifierNotFound = 19,
     InvalidKind = 20,
     InvalidParty = 21,
+    NotBeneficiary = 22,
+    ObjectionWindowClosed = 23,
 }
 
 #[contracttype]
@@ -111,8 +128,20 @@ pub struct Challenge {
     pub pool_id: u64,
     pub goal: String,
     pub stake: i128,
+    /// Jury-fee deposit locked by the challenger at creation. Refunded
+    /// unless the challenger ultimately loses a convened jury, in
+    /// which case it pays the majority jurors.
     pub fee: i128,
+    /// Matching jury-fee deposit posted by the beneficiary when they
+    /// object; refunded unless the beneficiary ultimately loses.
+    pub objection_fee: i128,
+    /// Proof deadline; set when the beneficiary accepts
+    /// (accept time + `duration_secs`), 0 before acceptance.
     pub deadline: u64,
+    pub duration_secs: u64,
+    pub accept_deadline: u64,
+    pub objection_window_secs: u64,
+    pub proof_at: u64,
     pub appeal_window_secs: u64,
     /// Seconds jurors have to commit + reveal once assigned.
     pub vote_window_secs: u64,
@@ -345,10 +374,36 @@ fn settle_decided(env: &Env, ch: &mut Challenge, pass: bool) {
         }
     }
 
-    let mut reward_pool = ch.fee + slash_total;
-    if ch.round == 2 {
-        reward_pool += ch.appeal_fee;
+    // Loser pays the jury: the ultimate loser's fee deposit(s) fund
+    // the reward pool; the winner's deposits are refunded.
+    let (loser_deposit, winner_refund, refund_to) = if pass {
+        // Beneficiary objected and lost.
+        let mut loser = ch.objection_fee;
+        let mut refund = ch.fee;
+        if ch.round == 2 {
+            if ch.appellant.as_ref() == Some(&ch.beneficiary) {
+                loser += ch.appeal_fee;
+            } else {
+                refund += ch.appeal_fee;
+            }
+        }
+        (loser, refund, ch.challenger.clone())
+    } else {
+        let mut loser = ch.fee;
+        let mut refund = ch.objection_fee;
+        if ch.round == 2 {
+            if ch.appellant.as_ref() == Some(&ch.challenger) {
+                loser += ch.appeal_fee;
+            } else {
+                refund += ch.appeal_fee;
+            }
+        }
+        (loser, refund, ch.beneficiary.clone())
+    };
+    if winner_refund > 0 {
+        token.transfer(&contract, &refund_to, &winner_refund);
     }
+    let reward_pool = loser_deposit + slash_total;
     if !majority.is_empty() && reward_pool > 0 {
         let share = reward_pool / majority.len() as i128;
         // Division remainder goes to the first majority juror so no
@@ -389,9 +444,10 @@ fn settle_no_votes(env: &Env, ch: &mut Challenge) {
     if refund > 0 {
         token.transfer(&contract, &ch.challenger, &refund);
     }
+    if ch.objection_fee > 0 {
+        token.transfer(&contract, &ch.beneficiary, &ch.objection_fee);
+    }
     if ch.round == 2 && ch.appeal_fee > 0 {
-        // Appellant is always set by appeal(); fall back to the
-        // challenger rather than strand the fee if it somehow is not.
         let appellant = ch
             .appellant
             .clone()
@@ -484,9 +540,13 @@ impl ProofOrPay {
     }
 
     /// Create a commitment challenge against `pool_id`. Locks stake +
-    /// verification fee (at least [`MIN_FEE`]) and issues the system
-    /// code the proof must contain. `vote_window_secs` is how long the
-    /// drawn jury will have to commit and reveal once assigned.
+    /// jury-fee deposit (at least [`MIN_FEE`]) and issues the system
+    /// code the proof must contain. The challenge is inert until the
+    /// beneficiary accepts within `accept_window_secs`; the proof
+    /// deadline is then accept time + `duration_secs`. After proof,
+    /// the beneficiary has `objection_window_secs` to object before
+    /// the proof passes by default. `vote_window_secs` is how long a
+    /// convened jury has to commit and reveal.
     pub fn create_challenge(
         env: Env,
         challenger: Address,
@@ -498,12 +558,14 @@ impl ProofOrPay {
         duration_secs: u64,
         appeal_window_secs: u64,
         vote_window_secs: u64,
+        accept_window_secs: u64,
+        objection_window_secs: u64,
     ) -> Result<u64, Error> {
         challenger.require_auth();
         if beneficiary == challenger {
             return Err(Error::InvalidParty);
         }
-        if stake <= 0 || fee < MIN_FEE || duration_secs == 0 || vote_window_secs == 0 {
+        if stake <= 0 || fee < MIN_FEE || duration_secs == 0 || vote_window_secs == 0 || accept_window_secs == 0 || objection_window_secs == 0 {
             return Err(Error::InvalidAmount);
         }
         token_client(&env).transfer(
@@ -528,12 +590,17 @@ impl ProofOrPay {
             goal,
             stake,
             fee,
-            deadline: env.ledger().timestamp() + duration_secs,
+            objection_fee: 0,
+            deadline: 0,
+            duration_secs,
+            accept_deadline: env.ledger().timestamp() + accept_window_secs,
+            objection_window_secs,
+            proof_at: 0,
             appeal_window_secs,
             vote_window_secs,
             vote_deadline: 0,
             code: issue_code(&env),
-            status: STATUS_OPEN,
+            status: STATUS_PENDING_ACCEPTANCE,
             proof_hash: BytesN::from_array(&env, &[0u8; 32]),
             proof_uri: String::from_str(&env, ""),
             jury: Vec::new(&env),
@@ -549,6 +616,62 @@ impl ProofOrPay {
         Ok(id)
     }
 
+
+    /// The beneficiary accepts to watch this commitment. Only then
+    /// does the challenge take effect and the proof clock start.
+    pub fn accept_challenge(
+        env: Env,
+        beneficiary: Address,
+        challenge_id: u64,
+    ) -> Result<(), Error> {
+        beneficiary.require_auth();
+        let mut ch = load_challenge(&env, challenge_id)?;
+        if ch.beneficiary != beneficiary {
+            return Err(Error::NotBeneficiary);
+        }
+        if ch.status != STATUS_PENDING_ACCEPTANCE {
+            return Err(Error::WrongStatus);
+        }
+        let now = env.ledger().timestamp();
+        if now > ch.accept_deadline {
+            return Err(Error::DeadlinePassed);
+        }
+        ch.status = STATUS_ACTIVE;
+        ch.deadline = now + ch.duration_secs;
+        save_challenge(&env, &ch);
+        env.events()
+            .publish((symbol_short!("accepted"), challenge_id), beneficiary);
+        Ok(())
+    }
+
+    /// The beneficiary declines to watch: stake + fee deposit refund
+    /// to the challenger in full, challenge never takes effect.
+    pub fn decline_challenge(
+        env: Env,
+        beneficiary: Address,
+        challenge_id: u64,
+    ) -> Result<(), Error> {
+        beneficiary.require_auth();
+        let mut ch = load_challenge(&env, challenge_id)?;
+        if ch.beneficiary != beneficiary {
+            return Err(Error::NotBeneficiary);
+        }
+        if ch.status != STATUS_PENDING_ACCEPTANCE {
+            return Err(Error::WrongStatus);
+        }
+        let token = token_client(&env);
+        token.transfer(
+            &env.current_contract_address(),
+            &ch.challenger,
+            &(ch.stake + ch.fee),
+        );
+        ch.status = STATUS_DECLINED;
+        save_challenge(&env, &ch);
+        env.events()
+            .publish((symbol_short!("declined"), challenge_id), beneficiary);
+        Ok(())
+    }
+
     pub fn submit_proof(
         env: Env,
         challenger: Address,
@@ -562,7 +685,7 @@ impl ProofOrPay {
         if ch.challenger != challenger {
             return Err(Error::NotChallenger);
         }
-        if ch.status != STATUS_OPEN {
+        if ch.status != STATUS_ACTIVE {
             return Err(Error::WrongStatus);
         }
         if env.ledger().timestamp() > ch.deadline {
@@ -573,6 +696,7 @@ impl ProofOrPay {
         }
         ch.proof_hash = proof_hash;
         ch.proof_uri = proof_uri;
+        ch.proof_at = env.ledger().timestamp();
         ch.status = STATUS_PROOF_SUBMITTED;
         save_challenge(&env, &ch);
         env.events()
@@ -580,12 +704,28 @@ impl ProofOrPay {
         Ok(())
     }
 
-    /// Draw the jury from the challenge's pool, excluding both parties,
-    /// and start the vote clock. Anyone may call this once proof is in.
-    pub fn assign_jury(env: Env, challenge_id: u64) -> Result<Vec<Address>, Error> {
+    /// The beneficiary objects to the proof within the objection
+    /// window — the only way a jury convenes. Posts a jury-fee
+    /// deposit matching the challenger's (`fee`); the ultimate
+    /// loser's deposit pays the jury, the winner's is refunded.
+    /// Draws 3 jurors from the pool excluding both parties and starts
+    /// the vote clock. The draw happens before the deposit is taken,
+    /// so a too-small pool never charges the objector.
+    pub fn object_to_proof(
+        env: Env,
+        beneficiary: Address,
+        challenge_id: u64,
+    ) -> Result<Vec<Address>, Error> {
+        beneficiary.require_auth();
         let mut ch = load_challenge(&env, challenge_id)?;
+        if ch.beneficiary != beneficiary {
+            return Err(Error::NotBeneficiary);
+        }
         if ch.status != STATUS_PROOF_SUBMITTED {
             return Err(Error::WrongStatus);
+        }
+        if env.ledger().timestamp() > ch.proof_at + ch.objection_window_secs {
+            return Err(Error::ObjectionWindowClosed);
         }
         if verifier_list(&env, ch.pool_id).len() < MIN_POOL {
             return Err(Error::PoolTooSmall);
@@ -597,12 +737,18 @@ impl ProofOrPay {
             &ch.beneficiary,
             JURY_SIZE,
         )?;
+        token_client(&env).transfer(
+            &beneficiary,
+            &env.current_contract_address(),
+            &ch.fee,
+        );
+        ch.objection_fee = ch.fee;
         ch.jury = jury.clone();
         ch.status = STATUS_JURY_ASSIGNED;
         ch.vote_deadline = env.ledger().timestamp() + ch.vote_window_secs;
         save_challenge(&env, &ch);
         env.events()
-            .publish((symbol_short!("jury"), challenge_id), jury.clone());
+            .publish((symbol_short!("objected"), challenge_id), jury.clone());
         Ok(jury)
     }
 
@@ -779,8 +925,11 @@ impl ProofOrPay {
     }
 
     /// Final settlement. Anyone may call it once its conditions hold:
-    /// - No proof by the deadline: stake pays the beneficiary, fee is
-    ///   refunded to the challenger. Automatic, no chasing.
+    /// - Never accepted by the accept deadline: full refund.
+    /// - Proof in and objection window over with no objection: proof
+    ///   passes by default, stake + fee deposit refunded, no jury.
+    /// - Accepted but no proof by the deadline: stake pays the
+    ///   beneficiary, fee deposit refunded. Automatic, no chasing.
     /// - Jury assigned and vote deadline passed with some votes still
     ///   missing: the revealed majority decides (tie = fail);
     ///   majority jurors split fee + slashes (+ appeal fee in round
@@ -794,7 +943,43 @@ impl ProofOrPay {
         let mut ch = load_challenge(&env, challenge_id)?;
         let now = env.ledger().timestamp();
 
-        if ch.status == STATUS_OPEN {
+        if ch.status == STATUS_PENDING_ACCEPTANCE {
+            if now <= ch.accept_deadline {
+                return Err(Error::TooEarly);
+            }
+            let token = token_client(&env);
+            token.transfer(
+                &env.current_contract_address(),
+                &ch.challenger,
+                &(ch.stake + ch.fee),
+            );
+            ch.status = STATUS_DECLINED;
+            save_challenge(&env, &ch);
+            env.events()
+                .publish((symbol_short!("declined"), challenge_id), ch.stake);
+            return Ok(ch.outcome);
+        }
+
+        if ch.status == STATUS_PROOF_SUBMITTED {
+            if now <= ch.proof_at + ch.objection_window_secs {
+                return Err(Error::TooEarly);
+            }
+            // No objection: proof passes by default.
+            let token = token_client(&env);
+            token.transfer(
+                &env.current_contract_address(),
+                &ch.challenger,
+                &(ch.stake + ch.fee),
+            );
+            ch.outcome = OUTCOME_PASS;
+            ch.status = STATUS_SETTLED;
+            save_challenge(&env, &ch);
+            env.events()
+                .publish((symbol_short!("default"), challenge_id), ch.outcome);
+            return Ok(ch.outcome);
+        }
+
+        if ch.status == STATUS_ACTIVE {
             if now <= ch.deadline {
                 return Err(Error::TooEarly);
             }
