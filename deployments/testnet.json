@@ -90,5 +90,24 @@
   "challenge4": {
     "id": 4,
     "outcome": "declined-refunded"
+  },
+  "realCase": {
+    "id": 15,
+    "goal": "Submit Proof or Pay to Stellar Hacks before Dec 30 — or pay my friend",
+    "stakeXlm": 100,
+    "feeDepositXlm": 10,
+    "challenger": "GCXFC7NKEGKNT3HGBC2FXGUTABK7WRRFKNIUCRAT3PSZVLDMW5QPSBVJ",
+    "beneficiary": "GDHX3PGQNXZGZWFUT7ELQHB3A2SER4CVEW7CIFTSUIK5SQOPILYUESV4",
+    "beneficiaryLabel": "Daisy (demo friend identity)",
+    "code": "XMM6",
+    "status": "pending-acceptance",
+    "createTx": "890386f577e72b50f31de0678020e067b2fa239947b25ef9c27edea2e33174db",
+    "durationSecs": 621188,
+    "acceptWindowSecs": 172800,
+    "objectionWindowSecs": 86400,
+    "voteWindowSecs": 86400,
+    "appealWindowSecs": 3600,
+    "proofDeadlineNote": "duration runs from Daisy's accept time; sized so prompt acceptance lands the deadline at 2026-12-30 05:00 KST",
+    "createdAtUtc": "2026-12-22T15:26:58.501Z"
   }
 }

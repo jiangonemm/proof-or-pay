@@ -66,6 +66,13 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
   [proof](https://stellar.expert/explorer/testnet/tx/1cdc99b923140d7950f847a6fd09be9563400fd1c00d47b3ac580df588438119) · [settle default-pass](https://stellar.expert/explorer/testnet/tx/6230e5316d3ba277b4a00598898c7acfef863f39a19d1a738604fff89d5ef554)
 - Challenge #4 — friend declined, full refund:
   [create](https://stellar.expert/explorer/testnet/tx/b7cac289cbab5d81eb29d4c2cd85fbed02cf0bbd00306e5eee0cdb830a494975) · [decline](https://stellar.expert/explorer/testnet/tx/e81da06d11a0d1005c84573e843391b955e0f84b304470d556b8199827785d17)
+- **Real case, live now — challenge #15**: the builder staked 100
+  testnet XLM on "Submit Proof or Pay to Stellar Hacks before Dec 30 —
+  or pay my friend" (code `XMM6`); a real friend holds the invite link
+  and decides whether to accept, object, or collect:
+  [create](https://stellar.expert/explorer/testnet/tx/890386f577e72b50f31de0678020e067b2fa239947b25ef9c27edea2e33174db).
+  Testnet funds, real people, real deadline — see
+  [`docs/real-case-kit.md`](docs/real-case-kit.md).
 - Every hash: [`deployments/testnet.json`](deployments/testnet.json)
 
 ## How it works

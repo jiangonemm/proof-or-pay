@@ -1,7 +1,19 @@
-# Real-case kit (prepared, not executed)
+# Real-case kit
 
-Status: **waiting for JIANG to confirm the stake amount and Daisy's
-receiving address.** Nothing here has been staked under JIANG's identity.
+Status: **Case 1 executed 2026-12-22** — JIANG confirmed 100 XLM
+(testnet friendbot funds, no real money). Challenge **#15** created
+on contract `CDF4YLMXYUKUR4KZFMYOW5DHTBDHNZQ5ULA2PZDHHXNTTIHLJ2QTXHTA`,
+stake 100 XLM + 10 XLM jury-fee deposit, proof code `XMM6`,
+create tx
+[`890386f5…74db`](https://stellar.expert/explorer/testnet/tx/890386f577e72b50f31de0678020e067b2fa239947b25ef9c27edea2e33174db).
+Challenger balance before/after: 9,795.84 → 9,655.46 XLM (110 locked
++ ~30 resource fee). Daisy accepts via the private invite link
+(carries the demo friend secret — never publish it); accept window
+48h (until 2026-12-25 00:26 KST), proof duration sized so prompt
+acceptance lands the deadline at 2026-12-30 05:00 KST, objection
+window 24h, vote window 24h, appeal window 1h. Reproduce/guard:
+`scripts/real-case-create.mjs` (refuses to run twice); record in
+`deployments/testnet.json` under `realCase`.
 
 ## Case 1 — JIANG vs the deadline (the submission itself)
 
