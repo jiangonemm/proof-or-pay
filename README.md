@@ -12,6 +12,10 @@ anybody.
 
 Built for **Stellar Hacks: Full Orbit** (Dec 2026). Testnet only.
 
+**Live demo:** https://jiangonemm.github.io/proof-or-pay/ — no wallet
+needed; hit *Start Demo* and the page creates funded testnet accounts and
+walks the full loop (stake → proof → blind jury → settle) in your browser.
+
 ## Live on Stellar testnet
 
 - Contract: [`CCKP2UYGTERGPQDIMIF66ZFSRJXZM76CCWNKXIZTI4ELI3HZID5Z26DR`](https://stellar.expert/explorer/testnet/contract/CCKP2UYGTERGPQDIMIF66ZFSRJXZM76CCWNKXIZTI4ELI3HZID5Z26DR)
