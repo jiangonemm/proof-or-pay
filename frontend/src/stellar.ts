@@ -331,7 +331,9 @@ async function invokeSerialized(
   );
 }
 
-const CREATE_ATTEMPTS = 12;
+// 30, not 12: at 20 simultaneous creates the 12-attempt cap landed only
+// 17/20; 30 attempts landed 20/20 (slowest ~100s) in live retest.
+const CREATE_ATTEMPTS = 30;
 
 /**
  * invoke() that re-prepares and re-sends when an attempt provably had no

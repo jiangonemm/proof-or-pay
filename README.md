@@ -94,9 +94,10 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
    secret-free watch link to accept with the key already on their device.
 3. **Prove.** Before the deadline, submit a proof photo showing the
    code; the photo's sha256 hash is anchored on-chain and the photo is
-   displayed next to its hash for the friend and any jurors (demo:
-   stored in the browser and carried in the invite link; production:
-   IPFS/object storage). No proof by the deadline = automatic payout
+   displayed next to its hash for the friend and any jurors (the photo
+   itself is stored in the browser and carried in the invite link; only
+   its hash goes on-chain — see the architecture decision under Honest
+   scope). No proof by the deadline = automatic payout
    to the friend, deposit refunded.
 4. **Pass by default, or object.** If the friend doesn't object within
    the objection window, proof passes: stake + deposit refund, no jury,
@@ -177,13 +178,26 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
   whose seed is public. Mainnet needs a VRF/drand; the contract says so in
   its docs. Stake weighting + minimum pool + bond slashing raise the cost
   of gaming the draw meanwhile.
-- **Proof photos live off-chain.** The photo's sha256 hash is anchored
-  on-chain (`pop-photo://sha256/<hash>` URI) and the UI shows the real
-  photo next to its hash; swapping the photo breaks the hash. Demo
-  storage is the challenger's browser + the invite link fragment, so
+- **No backend, no database — by decision, not by omission.** The
+  architecture is deliberately just a static frontend + the Soroban
+  contract. Contract storage on-chain is the single source of truth
+  (challenges, jury pools, votes, bonds); the browser holds only demo
+  keys and local UI state, and talks to Stellar RPC directly. There is
+  no server to run, secure, or pay for, and none is planned.
+- **Proof photos live off-chain, and IPFS is not planned.** The photo's
+  sha256 hash is anchored on-chain (`pop-photo://sha256/<hash>` URI) and
+  the UI shows the real photo next to its hash; swapping the photo
+  breaks the hash. The photo itself is stored in the challenger's
+  browser (localStorage) and carried in the invite link fragment, so
   the friend sees it cross-device; jurors on the demo device see it
-  too. Production needs IPFS/object storage so every juror can fetch
-  the photo independently.
+  too. IPFS/object storage was considered and rejected: pinning or
+  uploading from a static page needs a signing service or an exposed
+  API key, which would reintroduce exactly the backend this design
+  avoids. The honest cost of that choice: the photo exists only where
+  the browser/invite link carries it — clear the browser or lose the
+  link and the original is gone (the on-chain hash still proves what
+  was submitted), and a juror on an unrelated device cannot fetch the
+  photo independently.
 - **The AI juror's brain is rule-based** (code present + hash matches),
   labelled as such in `scripts/ai-juror.mjs`. Swapping in a vision model is
   the agent operator's choice — that is the point of the design.
@@ -216,7 +230,9 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
   ledger race for the same id; all but one trap with no stake taken.
   The frontend re-prepares and retries only when the failed attempt
   provably had no effect — never after an ambiguous result — so nobody
-  pays twice (verified: 6 simultaneous creates, 6/6 landed). Jury votes
+  pays twice (verified: 6 simultaneous creates, 6/6 landed; 20-way
+  simultaneous create, 20/20 landed with up to 30 retries, slowest
+  ~100s). Jury votes
   are read from contract storage, so challenger and friend devices show
   the same count and verdict; only the device that committed a vote can
   reveal it.

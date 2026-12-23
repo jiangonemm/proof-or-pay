@@ -118,7 +118,8 @@ outside `#app`, so re-rendering never wipes a toast.
   `Reveals(id)` storage entries. Salts stay on the device that committed: only that device can reveal.
   Background reads that started before a write, or that report an older round, are dropped so they can't erase a salt.
 - **Simultaneous creates.** Challenge ids come from one global counter, so creates simulated in the same ledger collide
-  and all but one trap (no stake moves). `create_challenge` re-prepares and retries, but never after an ambiguous result.
+  and all but one trap (no stake moves). `create_challenge` re-prepares and retries (up to 30 attempts — 20 simultaneous
+  creates landed 17/20 at a 12 cap, 20/20 at 30), but never after an ambiguous result.
 
 ## Wording
 

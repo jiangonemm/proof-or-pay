@@ -146,6 +146,7 @@ undecided, `1` pass, `2` fail. `round`: `1` first jury, `2` appeal jury.
 | Frontend | Vite 6 + TypeScript (`frontend/`), `@stellar/stellar-sdk ^17.5.0`; challenger/friend/juror views + invite link + proof photo upload; demo accounts generated in-browser + Friendbot-funded, no wallet/seed phrase for judges; every step links its tx hash to stellar.expert |
 | Scripts | Node ESM (`scripts/`), `@stellar/stellar-sdk ^17.5.0`: `deploy-and-demo.mjs` (deploy + run on-chain loops), `ai-juror.mjs` (SENTINEL-7 agent juror), `ai-juror-demo.mjs` (challenge #3 driver), `lib.mjs` (shared tx helpers) |
 | Hosting | GitHub Pages from `gh-pages` branch (built `frontend/dist`); frontend changes need a rebuild + push of that branch, no auto-deploy |
+| Backend / database | **None, by architecture decision.** No server and no database are planned. Contract storage on-chain is the single source of truth (challenges, pools, votes, bonds); the browser keeps only demo keys + local UI state (localStorage) and talks to Stellar RPC directly |
 | Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (19 tests, §7) + frontend logic tests `frontend/test/logic.test.mjs` (5 tests, `npm test`) |
 
 Note on deployment: contract upload needed a fee-bump wrapper (code rent
@@ -223,12 +224,23 @@ oversights we are unaware of:
    bonded XLM (minus slashes, which only adjust internal accounting and move
    to the reward pool at settle) stays in the contract. Fine for testnet
    demo accounts, unacceptable for mainnet.
-4. **Proof photos live off-chain.** The photo's sha256 is anchored
-   (`pop-photo://sha256/<hash>`); the UI displays the real photo beside
-   its hash so swapping breaks verification. Demo storage = challenger
-   browser (localStorage, downscaled JPEG) + invite-link fragment for
-   the friend; demo jurors see it on the same device. Production needs
-   IPFS/object storage for independent juror fetch + privacy controls.
+4. **No backend, no database, no IPFS — an architecture decision.**
+   The system is a static frontend + the Soroban contract, and stays
+   that way: contract storage is the data source, the browser holds
+   demo keys/local state, and there is no server to operate. Proof
+   photos live off-chain under the same decision: the photo's sha256
+   is anchored (`pop-photo://sha256/<hash>`), the UI displays the real
+   photo beside its hash so swapping breaks verification, and the
+   photo itself is stored in the challenger browser (localStorage,
+   downscaled JPEG) + carried in the invite-link fragment for the
+   friend; demo jurors see it on the same device. IPFS/object storage
+   is **not** planned: pinning/uploading from a static page requires a
+   signing service or an exposed API key, which conflicts with the
+   zero-backend structure. Accepted limitations, stated plainly: the
+   photo original exists only where the browser/invite link carries
+   it (clearing the browser or losing the link loses the original;
+   the on-chain hash still proves what was submitted), and a juror on
+   an unrelated device cannot fetch the photo independently.
 5. **AI juror is rule-based, labelled as such.** `scripts/ai-juror.mjs`
    votes PASS iff the system code appears in the proof caption/URI **and**
    the proof photo/URI hash equals the on-chain hash. It cannot see
@@ -324,12 +336,14 @@ follow-ups, PR #1): challenge ids come from one global on-chain
 counter, so `create_challenge` transactions simulated in the same
 ledger declare the same `Challenge(n)` storage key — one lands, the
 rest trap on-chain with no stake moved. The frontend re-prepares and
-retries (jittered, up to 12 attempts) **only** when the previous
+retries (jittered, up to 30 attempts) **only** when the previous
 attempt provably had no effect (`onchain-failed` / `send-rejected`);
 ambiguous outcomes are never re-sent, so a stake cannot be taken
 twice. Verified on testnet: 6 simultaneous creates from fresh
 accounts, 1 succeeded first-try, 6/6 after automatic retries
-(challenges #88–#93). Jury votes are read back from the contract's
+(challenges #88–#93); a later 20-way simultaneous create landed only
+17/20 under a 12-attempt cap and 20/20 (slowest ~100s) at 30 attempts,
+which is why the cap is 30. Jury votes are read back from the contract's
 `Commits(id)` / `Reveals(id)` storage entries (no view function), so
 every device shows the same vote count and verdict; salts never leave
 the committing device, so only that device can reveal. Background
