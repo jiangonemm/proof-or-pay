@@ -252,13 +252,14 @@ async function invokeSerialized(
       hash = await withSignerLock(signer.publicKey(), async () => {
         let prepared;
         try {
+          await clockReady(); // so the validity window below is in chain time
           const account = await srv.getAccount(signer.publicKey());
           const tx = new TransactionBuilder(account, {
             fee: BASE_FEE,
             networkPassphrase: NETWORK_PASSPHRASE,
+            timebounds: validFor(120),
           })
             .addOperation(contract.call(method, ...args))
-            .setTimeout(120)
             .build();
           prepared = await srv.prepareTransaction(tx);
           prepared.sign(signer);
@@ -376,9 +377,9 @@ export async function readContract(
   const tx = new TransactionBuilder(account, {
     fee: BASE_FEE,
     networkPassphrase: NETWORK_PASSPHRASE,
+    timebounds: validFor(60),
   })
     .addOperation(contract.call(method, ...args))
-    .setTimeout(60)
     .build();
 
   const sim = await srv.simulateTransaction(tx);
@@ -524,6 +525,18 @@ export async function fundWithFriendbot(publicKey: string): Promise<boolean> {
  * not prove the account is empty. Ask Horizon whether the account exists
  * before reporting funding as failed.
  */
+/** true = exists, false = Horizon says there is no such account (404),
+ *  null = couldn't tell (Horizon down, rate-limited, offline). */
+export async function accountActive(publicKey: string): Promise<boolean | null> {
+  try {
+    const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(publicKey)}`);
+    if (res.ok) return true;
+    return res.status === 404 ? false : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function accountExists(publicKey: string): Promise<boolean> {
   try {
     const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(publicKey)}`);
@@ -544,6 +557,54 @@ export async function nativeBalance(publicKey: string): Promise<number | null> {
   } catch {
     return null;
   }
+}
+
+/* ---- chain clock -------------------------------------------------------
+ * A transaction is only valid until a time stamped into it, and the
+ * contract compares deadlines with the ledger's clock. Both used to be
+ * read from the device clock, so a phone a few minutes slow could never
+ * land a transaction and a fast one showed deadlines as passed early.
+ * main.ts measures the difference and stores it here; it stays 0 unless
+ * the device clock is clearly off. */
+let clockCorrection = 0;
+let clockFirstCheck: Promise<unknown> = Promise.resolve();
+
+/** ms to subtract from Date.now() to get chain time. */
+export function setClockCorrectionMs(ms: number): void { clockCorrection = ms; }
+/** Device time corrected to the chain's clock. */
+export function chainNowMs(): number { return Date.now() - clockCorrection; }
+/** The first measurement; writes wait for it briefly (see clockReady). */
+export function setClockFirstCheck(p: Promise<unknown>): void { clockFirstCheck = p; }
+function clockReady(): Promise<unknown> {
+  return Promise.race([clockFirstCheck.catch(() => undefined), sleep(3000)]);
+}
+/** Validity window ending `secs` from now, in chain time. */
+function validFor(secs: number): { minTime: number; maxTime: number } {
+  return { minTime: 0, maxTime: Math.floor(chainNowMs() / 1000) + secs };
+}
+
+/** Close time and sequence of the latest ledger, read from the RPC the
+ *  transactions go through (Horizon as a fallback); null if neither answers. */
+export async function latestLedgerClock(): Promise<{ closedAtMs: number; sequence: number } | null> {
+  try {
+    const res = await fetch(RPC_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getLatestLedger' }),
+    });
+    const r = (await res.json())?.result;
+    const closeTime = Number(r?.closeTime);
+    const sequence = Number(r?.sequence);
+    if (closeTime > 0 && sequence > 0) return { closedAtMs: closeTime * 1000, sequence };
+  } catch { /* fall through to Horizon */ }
+  try {
+    const res = await fetch(`${HORIZON_URL}/ledgers?order=desc&limit=1`);
+    const rec = (await res.json())?._embedded?.records?.[0];
+    const closedAtMs = Date.parse(rec?.closed_at ?? '');
+    const sequence = Number(rec?.sequence);
+    if (closedAtMs > 0 && sequence > 0) return { closedAtMs, sequence };
+  } catch { /* offline */ }
+  return null;
 }
 
 export function sleep(ms: number): Promise<void> {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canExportInviteSecret, clearVoteSelection, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
+  canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
   inviteMatchesContract, isBadSequenceError, pendingCreateRecoveryState,
   sanitizeInvite, setVoteSelection, settlementKind,
 } from '../src/logic.ts';
@@ -113,4 +113,15 @@ test('clock skew: only a device clock more than a minute off chain time is flagg
   assert.equal(clockSkewProblem(clockSkewSecs(chain - 240_000, chain)), 'slow'); // transactions expire before they land
   assert.equal(clockSkewProblem(clockSkewSecs(chain + 240_000, chain)), 'fast'); // deadlines look passed early
   assert.equal(clockSkewProblem(NaN), null);
+});
+
+test('clock correction: off for a normal device, the full offset for a clock that is clearly wrong', () => {
+  assert.equal(clockCorrectionMsFor(7), 0); // ordinary ledger lag
+  assert.equal(clockCorrectionMsFor(-20), 0);
+  assert.equal(clockCorrectionMsFor(30), 0);
+  // 4 min slow: latest ledger closed 5 s ago, device reads 240 s behind real time
+  assert.equal(clockCorrectionMsFor(-235), -240_000);
+  // 4 min fast
+  assert.equal(clockCorrectionMsFor(245), 240_000);
+  assert.equal(clockCorrectionMsFor(NaN), 0);
 });

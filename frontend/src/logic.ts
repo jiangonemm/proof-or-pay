@@ -183,3 +183,19 @@ export function clockSkewProblem(skewSecs: number): 'fast' | 'slow' | null {
   if (skewSecs < -CLOCK_SKEW_WARN_SECS) return 'slow';
   return null;
 }
+
+/** Typical age of the latest closed ledger at the moment we read it. */
+export const LEDGER_LAG_SECS = 5;
+/** Below this the device clock is left alone: a 2-minute transaction
+ *  window and the settle retry already absorb it. */
+export const CLOCK_CORRECT_MIN_SECS = 30;
+
+/**
+ * How many ms to subtract from the device clock to get chain time. 0 for
+ * a clock that is close enough, so normal devices behave exactly as before.
+ */
+export function clockCorrectionMsFor(skewSecs: number): number {
+  if (!Number.isFinite(skewSecs)) return 0;
+  const off = skewSecs - LEDGER_LAG_SECS;
+  return Math.abs(off) > CLOCK_CORRECT_MIN_SECS ? off * 1000 : 0;
+}

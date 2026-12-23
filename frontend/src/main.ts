@@ -1,10 +1,11 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
-import { MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections } from './logic';
+import { MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
-import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, HORIZON_URL, isContractDeployed } from './config';
+import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
 import {
   InvokeError,
+  accountActive,
   accountExists,
   argAddress,
   argBool,
@@ -18,8 +19,12 @@ import {
   fundWithFriendbot,
   hexToBytes,
   bytesToHex,
+  chainNowMs,
   isValidAddress,
+  latestLedgerClock,
   nativeBalance,
+  setClockCorrectionMs,
+  setClockFirstCheck,
   readContract,
   readJuryVotes,
   sha256Hex,
@@ -359,6 +364,7 @@ function humanizeError(e: unknown, action: string): string {
   if (e instanceof IdemPendingError) return e.message;
   const raw = String(e).toLowerCase();
   if (e instanceof InvokeError && e.ambiguous) return t('err.ambiguous', { action });
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return t('err.offline', { action });
   if (raw.includes('insufficient') || raw.includes('balance') || raw.includes('underfunded')) {
     return t('err.insufficient', { action });
   }
@@ -429,6 +435,8 @@ interface IdemSpec<T> {
   checkOnChain?: (rec: IdemRecord) => Promise<ChainCheck>;
   send: (opts: InvokeOptions) => Promise<{ hash: string; returnValue: unknown }>;
   simulate: () => T;
+  /** Errors the caller handles and logs itself (kept out of the receipts log). */
+  quietError?: (e: unknown) => boolean;
 }
 
 interface IdemResult<T> {
@@ -615,7 +623,7 @@ async function runIdempotentTx<T>(spec: IdemSpec<T>): Promise<IdemResult<T>> {
     rec.status = e instanceof InvokeError && !e.ambiguous ? 'failed' : 'unknown';
     rec.updatedAt = Date.now();
     save();
-    logTx({
+    if (!spec.quietError?.(e)) logTx({
       label: spec.label, hash: rec.hash, status: 'err',
       detail: rec.status === 'unknown'
         ? t('log.outcomeUnknown', { error: String(e) })
@@ -961,7 +969,15 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
     const fingerprint = `goal=${goal} stake=${stake} fee=${fee} beneficiary=${beneficiary} pool=${state.poolId}`;
     // An earlier attempt may already have locked the money: let the retry find it instead.
     const retrying = Boolean(activeIdemRecord('create_challenge', target, fingerprint));
-    const balance = deployed() && !retrying ? await nativeBalance(me.publicKey) : null;
+    const [balance, friendActive] = deployed() && !retrying
+      ? await Promise.all([nativeBalance(me.publicKey), accountActive(beneficiary)])
+      : [null, null];
+    // An address nobody has funded can't sign the accept, so the stake
+    // would just sit locked until the accept window runs out.
+    if (friendActive === false) {
+      toast(t('create.beneficiaryNotActive'), true);
+      return false;
+    }
     const spendable = balance === null ? Infinity : Math.max(0, Math.floor(balance - 3)); // account reserve + network fees
     if (stake + fee > spendable) {
       toast(t('create.notEnough', { total: stake + fee, spendable }), true);
@@ -1032,14 +1048,14 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
     const ch: Challenge = {
       id, challenger: me.publicKey, challengerLabel: 'You', beneficiary,
       beneficiaryLabel: beneficiary === state.counterparty ? 'Your friend' : labelFor(beneficiary), goal, stakeXlm: stake, feeXlm: fee,
-      deadline: Date.now() + durationSecs * 1000,
+      deadline: chainNowMs() + durationSecs * 1000,
       code: `POP-${randomCode()}`,
       status: 0, proofHash: '', proofUri: '', jury: [], outcome: 0,
       votes: {}, createdAt: Date.now(),
       poolId: state.poolId ?? undefined,
       voteWindowSecs: VOTE_WINDOW_SECS, voteDeadline: null,
       objectionWindowSecs: OBJECTION_WINDOW_SECS, objectionDeadline: null,
-      acceptDeadline: Date.now() + ACCEPT_WINDOW_SECS * 1000,
+      acceptDeadline: chainNowMs() + ACCEPT_WINDOW_SECS * 1000,
       durationSecs,
     };
     state.challenges.unshift(ch);
@@ -1109,7 +1125,7 @@ async function submitProof(ch: Challenge): Promise<void> {
     ch.proofPhoto = photo || ch.proofPhoto;
     ch.proofText = form.proofCaption.trim();
     ch.status = 1;
-    ch.objectionDeadline = Date.now() + (ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS) * 1000;
+    ch.objectionDeadline = chainNowMs() + (ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS) * 1000;
     save();
     await refreshFromChain(ch); // recovered: chain's proof_uri/hash win
     markIdemSynced(res.idemKey);
@@ -1142,11 +1158,11 @@ async function acceptChallenge(ch: Challenge): Promise<void> {
       simulate: () => undefined,
     });
     ch.status = 6;
-    ch.deadline = Date.now() + 5 * 60_000; // local estimate; refresh overwrites
+    ch.deadline = chainNowMs() + 5 * 60_000; // local estimate; refresh overwrites
     save();
     await refreshFromChain(ch);
     markIdemSynced(res.idemKey);
-    toast(t('toast.accepted', { left: fmtCountdown(ch.deadline - Date.now()), code: ch.code }));
+    toast(t('toast.accepted', { left: fmtCountdown(ch.deadline - chainNowMs()), code: ch.code }));
   } catch (e) {
     logTx({ label: 'accept_challenge', status: 'err', detail: String(e) });
     toast(humanizeError(e, t('action.accept')), true);
@@ -1203,7 +1219,7 @@ async function objectToProof(ch: Challenge): Promise<void> {
     const { value } = res;
     ch.jury = Array.isArray(value) && value.length ? (value as string[]).map(String) : ch.jury;
     ch.status = 2;
-    ch.voteDeadline = Date.now() + (ch.voteWindowSecs ?? VOTE_WINDOW_SECS) * 1000;
+    ch.voteDeadline = chainNowMs() + (ch.voteWindowSecs ?? VOTE_WINDOW_SECS) * 1000;
     if (!ch.jury.includes(state.actingJuror)) state.actingJuror = ch.jury[0] ?? '';
     save();
     await refreshFromChain(ch);
@@ -1539,6 +1555,7 @@ async function settle(ch: Challenge): Promise<void> {
       },
       send: (opts) => chain.settle(keypairOf(me), ch.id, opts),
       simulate: () => undefined,
+      quietError: (e) => simErrorIs(e, 18, 'TooEarly'), // logged below as "waiting", not as a raw error
         });
         break;
       } catch (e) {
@@ -1552,10 +1569,11 @@ async function settle(ch: Challenge): Promise<void> {
           await sleep(5000);
           continue;
         }
+        if (simErrorIs(e, 18, 'TooEarly')) logTx({ label: `settle(#${ch.id})`, status: 'err', detail: String(e) });
         throw e;
       }
     }
-    if (ch.status === 6 && Date.now() > ch.deadline) {
+    if (ch.status === 6 && chainNowMs() > ch.deadline) {
       ch.status = 5; // ExpiredPaid — no proof, stake goes to beneficiary
       ch.outcome = 2;
     } else if (ch.status === 0) {
@@ -1804,14 +1822,23 @@ function roleGuideKey(ch: Challenge | undefined): MessageKey {
  *  passed early. We cannot fix the clock; we can say so. */
 let deviceClockSkewSecs = 0;
 async function checkDeviceClock(): Promise<void> {
-  try {
-    const res = await fetch(`${HORIZON_URL}/ledgers?order=desc&limit=1`);
-    const closedAt = Date.parse((await res.json())?._embedded?.records?.[0]?.closed_at ?? '');
-    if (!Number.isFinite(closedAt)) return;
-    const before = clockSkewProblem(deviceClockSkewSecs);
-    deviceClockSkewSecs = clockSkewSecs(Date.now(), closedAt);
-    if (clockSkewProblem(deviceClockSkewSecs) !== before) render();
-  } catch { /* offline or Horizon down: nothing to compare against */ }
+  const first = await latestLedgerClock();
+  if (!first) return; // offline or network down: nothing to compare against
+  let skew = clockSkewSecs(Date.now(), first.closedAtMs);
+  if (clockCorrectionMsFor(skew) > 0) {
+    // "Device is fast" is also what a stalled RPC looks like. Only believe
+    // it if the chain has moved on by the time we look again.
+    await sleep(7000);
+    const second = await latestLedgerClock();
+    if (!second || second.sequence <= first.sequence) return;
+    skew = clockSkewSecs(Date.now(), second.closedAtMs);
+  }
+  const correction = clockCorrectionMsFor(skew);
+  const changed = clockSkewProblem(skew) !== clockSkewProblem(deviceClockSkewSecs)
+    || correction !== clockCorrectionMsFor(deviceClockSkewSecs);
+  deviceClockSkewSecs = skew;
+  setClockCorrectionMs(correction);
+  if (changed) render();
 }
 function clockWarningHtml(): string {
   const problem = clockSkewProblem(deviceClockSkewSecs);
@@ -1972,7 +1999,7 @@ function deadlineHtml(ch: Challenge): string {
     ? t('time.startsWhenAcceptedFor', { window: fmtWindow(ch.durationSecs) })
     : t('time.startsWhenAccepted');
   if (ch.status !== 6) return t('time.proofIn');
-  const left = ch.deadline - Date.now();
+  const left = ch.deadline - chainNowMs();
   return `<span class="countdown ${left <= 0 ? 'urgent' : ''}" data-countdown="${ch.deadline}">${fmtCountdown(left)}</span>`;
 }
 
@@ -2155,7 +2182,7 @@ function activeChallengeHtml(): string {
       <div class="empty">${state.role === 'friend' ? t('arena.emptyFriend')
         : state.role === 'juror' ? t('arena.emptyJuror') : t('arena.createToEnter')}</div>${guide}</div>`;
   }
-  const now = Date.now();
+  const now = chainNowMs();
   const expired = now > ch.deadline;
   const mine = Boolean(accountByKey(ch.challenger)); // this device can act as the challenger
   const watcher = watching(ch);
@@ -2763,7 +2790,7 @@ document.addEventListener('input', (ev) => {
 // Countdown ticker — update clocks in place; re-render once when one expires.
 let expiryRenderedFor = '';
 window.setInterval(() => {
-  const now = Date.now();
+  const now = chainNowMs();
   document.querySelectorAll<HTMLElement>('[data-countdown]').forEach((el) => {
     const deadline = Number(el.dataset.countdown);
     if (el.textContent !== t('time.done') && el.textContent !== '—') {
@@ -2977,8 +3004,9 @@ function scheduleCreateRecovery(): void {
 // Restore beneficiary pre-fill for returning demo users.
 if (!form.beneficiary) form.beneficiary = challengerAccount() ? (friendAccount()?.publicKey ?? '') : (state.counterparty ?? '');
 render();
-void checkDeviceClock();
+setClockFirstCheck(checkDeviceClock());
 window.setInterval(() => { void checkDeviceClock(); }, 5 * 60 * 1000);
+window.addEventListener('online', () => { void checkDeviceClock(); });
 void importInvite().then(async (imported) => {
   if (imported) {
     render();
