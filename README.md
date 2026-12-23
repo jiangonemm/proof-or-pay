@@ -150,6 +150,13 @@ Friendbot-funds them, registers a jury pool, no wallet needed):
 cd frontend && npm install && npm run dev
 ```
 
+The UI ships in **English and 中文** (switch in the header; default follows
+the browser language, choice persists in localStorage). All copy lives in
+typed message catalogs — `frontend/src/i18n/en.ts` (source of truth, 510
+strings) and `frontend/src/i18n/zh.ts` — so adding a language is one new
+catalog file plus one registry line in `frontend/src/i18n/index.ts`
+(see Architecture §3).
+
 Contract tests:
 
 ```bash
@@ -241,7 +248,7 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
 
 ```
 contracts/proof-or-pay/   Soroban contract (Rust) + 19 unit tests
-frontend/                 Vite + TypeScript demo UI (no wallet needed)
+frontend/                 Vite + TypeScript demo UI (no wallet needed; EN/中文 i18n in src/i18n/)
 scripts/                  deploy-and-demo.mjs, ai-juror.mjs (SENTINEL-7)
 deployments/testnet.json  contract id + every demo tx hash
 ```

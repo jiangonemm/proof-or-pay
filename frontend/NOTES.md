@@ -93,6 +93,16 @@ outside `#app`, so re-rendering never wipes a toast.
 - `src/main.ts` — state (including persisted `poolId`), demo orchestration, rendering,
   event delegation. Simulation mode mirrors the same state machine locally so the UI is
   identical in both modes.
+- `src/i18n/` — message catalogs + registry. `en.ts` is the source of truth
+  (510 strings, exports `MessageKey`); `zh.ts` is `Record<MessageKey, string>`
+  so missing translations fail the build; `index.ts` holds the `LOCALES`
+  registry, `t(key, params)` with `{name}` interpolation, locale detection
+  (saved choice → browser language → English) and persistence
+  (`proof-or-pay-lang`). The header EN/中文 switch is generated from the
+  registry; switching re-renders in place, state untouched, and a still-default
+  goal follows the language while typed text is kept. **Add a language**: copy
+  `en.ts`, translate values keeping `{param}` placeholders, add one `LOCALES`
+  line. `test/i18n.test.mjs` checks key/placeholder parity.
 - `src/style.css` — poster/brutalist design system (Archivo Black + Space Grotesk/Mono).
 - `index.html` — `#app` plus the `#toast` element outside it.
 
@@ -123,5 +133,7 @@ outside `#app`, so re-rendering never wipes a toast.
 
 ## Wording
 
-"Commitment stake" everywhere — no betting/gambling language. English UI with a few Chinese
-accents （今日验证码 / 说到做到，做不到赔付）.
+"Commitment stake" everywhere — no betting/gambling language. Full English and
+Simplified Chinese UI (header switch, browser-language default); Chinese terms
+are fixed: 挑战者 / 朋友 / 陪审员 / 押金 / 证明 / 反对 / 开庭 / 结算. Proper nouns
+(Proof or Pay, Stellar, XLM, contract ids) are never translated.

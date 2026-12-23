@@ -251,3 +251,7 @@ footer a{color:var(--lime)}
   .role-switch button{padding:6px 10px;font-size:.7rem}
   header .btn.small{padding:7px 10px;font-size:.72rem}
 }
+.lang-switch{display:flex;border:var(--line);border-radius:999px;overflow:hidden;background:#fff;box-shadow:var(--shadow-sm)}
+.lang-switch button{border:0;background:transparent;padding:8px 14px;font-weight:700;font-size:.8rem}
+.lang-switch button.active{background:var(--ink);color:var(--lime)}
+@media(max-width:640px){.lang-switch button{padding:6px 10px;font-size:.7rem}}

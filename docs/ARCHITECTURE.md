@@ -147,7 +147,34 @@ undecided, `1` pass, `2` fail. `round`: `1` first jury, `2` appeal jury.
 | Scripts | Node ESM (`scripts/`), `@stellar/stellar-sdk ^17.5.0`: `deploy-and-demo.mjs` (deploy + run on-chain loops), `ai-juror.mjs` (SENTINEL-7 agent juror), `ai-juror-demo.mjs` (challenge #3 driver), `lib.mjs` (shared tx helpers) |
 | Hosting | GitHub Pages from `gh-pages` branch (built `frontend/dist`); frontend changes need a rebuild + push of that branch, no auto-deploy |
 | Backend / database | **None, by architecture decision.** No server and no database are planned. Contract storage on-chain is the single source of truth (challenges, pools, votes, bonds); the browser keeps only demo keys + local UI state (localStorage) and talks to Stellar RPC directly |
-| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (19 tests, §7) + frontend logic tests `frontend/test/logic.test.mjs` (5 tests, `npm test`) |
+| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (19 tests, §7) + frontend tests `frontend/test/logic.test.mjs` (5 logic tests) and `frontend/test/i18n.test.mjs` (catalog parity), `npm test` |
+
+### Internationalization (frontend)
+
+The UI is fully localized — **English and Simplified Chinese** today, built
+so a third language is a data change, not a code change:
+
+- `frontend/src/i18n/en.ts` — source-of-truth catalog (510 strings) and the
+  `MessageKey` type. `frontend/src/i18n/zh.ts` is typed
+  `Record<MessageKey, string>`, so a missing or misspelled translation is a
+  **compile error**, not a runtime blank.
+- `frontend/src/i18n/index.ts` — the `LOCALES` registry plus `t(key, params)`
+  with `{name}` interpolation and English fallback. Default locale: saved
+  choice (localStorage `proof-or-pay-lang`), else browser language prefix
+  match, else English. The header switch (EN / 中文） is generated from the
+  registry and re-renders instantly without losing state.
+- **Adding a language**: copy `en.ts` to e.g. `ko.ts`, translate the values
+  (keep `{param}` placeholders; inline HTML in messages is trusted catalog
+  markup, user data is escaped by callers), then add one line to `LOCALES`
+  in `index.ts`. The switch button, detection, and persistence come free.
+  `frontend/test/i18n.test.mjs` guards key/placeholder parity.
+- Scope: every user-facing string goes through the catalog — nav, hero,
+  replay, forms, arena states, jury pool, leaderboard, toasts, errors,
+  countdowns, status labels. Proper nouns (Proof or Pay, Stellar, XLM,
+  contract ids, tx function names in the log) stay untranslated. Stored demo
+  labels and the two example challenges are translated at render time; real
+  user goals render as written. Chinese terminology is fixed:
+  挑战者 / 朋友 / 陪审员 / 押金 / 证明 / 反对 / 开庭 / 结算.
 
 Note on deployment: contract upload needed a fee-bump wrapper (code rent
 pushed the resource fee past the u32 fee field, CAP-66 territory), and the
