@@ -319,6 +319,23 @@ same-signer writes are serialized in-page and bad-sequence collisions
 retry with a fresh sequence), and appeal-fee reward-pool math (the
 appeal deposit joins the pool only when the appellant ultimately loses).
 
+Two cross-device / concurrency behaviors in the frontend (round-4
+follow-ups, PR #1): challenge ids come from one global on-chain
+counter, so `create_challenge` transactions simulated in the same
+ledger declare the same `Challenge(n)` storage key — one lands, the
+rest trap on-chain with no stake moved. The frontend re-prepares and
+retries (jittered, up to 12 attempts) **only** when the previous
+attempt provably had no effect (`onchain-failed` / `send-rejected`);
+ambiguous outcomes are never re-sent, so a stake cannot be taken
+twice. Verified on testnet: 6 simultaneous creates from fresh
+accounts, 1 succeeded first-try, 6/6 after automatic retries
+(challenges #88–#93). Jury votes are read back from the contract's
+`Commits(id)` / `Reveals(id)` storage entries (no view function), so
+every device shows the same vote count and verdict; salts never leave
+the committing device, so only that device can reveal. Background
+reads that started before a write, or report an older round, are
+dropped so a stale read cannot erase vote salts.
+
 ### On-chain loops (Stellar testnet)
 
 Contract `CDF4YLMXYUKUR4KZFMYOW5DHTBDHNZQ5ULA2PZDHHXNTTIHLJ2QTXHTA` (pool_id 1 seeded demo pool). Full hashes in

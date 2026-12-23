@@ -211,6 +211,15 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
 - Appeal round re-draws from the same pool (jurors may overlap round 1);
   excluding prior jurors is a mainnet refinement. Bonds cannot be withdrawn
   yet (no unbond function) — testnet demo bonds only.
+- **Simultaneous creates collide on-chain, then auto-retry.** Challenge
+  ids come from one global counter, so visitors creating in the same
+  ledger race for the same id; all but one trap with no stake taken.
+  The frontend re-prepares and retries only when the failed attempt
+  provably had no effect — never after an ambiguous result — so nobody
+  pays twice (verified: 6 simultaneous creates, 6/6 landed). Jury votes
+  are read from contract storage, so challenger and friend devices show
+  the same count and verdict; only the device that committed a vote can
+  reveal it.
 
 ## Layout
 
