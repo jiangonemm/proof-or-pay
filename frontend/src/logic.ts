@@ -149,3 +149,53 @@ export function pendingCreateRecoveryState(
 export function isBadSequenceError(e: unknown): boolean {
   return /tx_bad_seq|bad_seq|sequence.*(mismatch|too (low|high))|invalid sequence/i.test(String(e));
 }
+
+/** Contract cap on the jury-fee deposit, in XLM (MAX_FEE in the contract). */
+export const MAX_FEE_XLM = 10_000;
+
+/**
+ * create_challenge rejects (InvalidAmount #3) a jury-fee deposit above the
+ * stake or above MAX_FEE_XLM. Checking it here lets the form say exactly
+ * what to change instead of surfacing a raw contract error.
+ */
+export function feeCapError(stake: number, fee: number): 'aboveStake' | 'aboveMax' | null {
+  if (fee > MAX_FEE_XLM) return 'aboveMax';
+  if (fee > stake) return 'aboveStake';
+  return null;
+}
+
+/** Seconds the device clock may differ from chain time before we warn. */
+export const CLOCK_SKEW_WARN_SECS = 60;
+
+/**
+ * Device clock minus chain clock, in whole seconds (positive = device is
+ * fast). `ledgerClosedAtMs` is the close time of the latest ledger, which
+ * trails real time by a few seconds, so small values mean nothing.
+ */
+export function clockSkewSecs(deviceNowMs: number, ledgerClosedAtMs: number): number {
+  return Math.round((deviceNowMs - ledgerClosedAtMs) / 1000);
+}
+
+/** null when the clock is close enough; else which way it is off. */
+export function clockSkewProblem(skewSecs: number): 'fast' | 'slow' | null {
+  if (!Number.isFinite(skewSecs)) return null;
+  if (skewSecs > CLOCK_SKEW_WARN_SECS) return 'fast';
+  if (skewSecs < -CLOCK_SKEW_WARN_SECS) return 'slow';
+  return null;
+}
+
+/** Typical age of the latest closed ledger at the moment we read it. */
+export const LEDGER_LAG_SECS = 5;
+/** Below this the device clock is left alone: a 2-minute transaction
+ *  window and the settle retry already absorb it. */
+export const CLOCK_CORRECT_MIN_SECS = 30;
+
+/**
+ * How many ms to subtract from the device clock to get chain time. 0 for
+ * a clock that is close enough, so normal devices behave exactly as before.
+ */
+export function clockCorrectionMsFor(skewSecs: number): number {
+  if (!Number.isFinite(skewSecs)) return 0;
+  const off = skewSecs - LEDGER_LAG_SECS;
+  return Math.abs(off) > CLOCK_CORRECT_MIN_SECS ? off * 1000 : 0;
+}

@@ -1,10 +1,11 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
-import { canExportInviteSecret, clearVoteSelection, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections } from './logic';
+import { MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
 import {
   InvokeError,
+  accountActive,
   accountExists,
   argAddress,
   argBool,
@@ -18,8 +19,12 @@ import {
   fundWithFriendbot,
   hexToBytes,
   bytesToHex,
+  chainNowMs,
   isValidAddress,
+  latestLedgerClock,
   nativeBalance,
+  setClockCorrectionMs,
+  setClockFirstCheck,
   readContract,
   readJuryVotes,
   sha256Hex,
@@ -359,6 +364,7 @@ function humanizeError(e: unknown, action: string): string {
   if (e instanceof IdemPendingError) return e.message;
   const raw = String(e).toLowerCase();
   if (e instanceof InvokeError && e.ambiguous) return t('err.ambiguous', { action });
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return t('err.offline', { action });
   if (raw.includes('insufficient') || raw.includes('balance') || raw.includes('underfunded')) {
     return t('err.insufficient', { action });
   }
@@ -429,6 +435,8 @@ interface IdemSpec<T> {
   checkOnChain?: (rec: IdemRecord) => Promise<ChainCheck>;
   send: (opts: InvokeOptions) => Promise<{ hash: string; returnValue: unknown }>;
   simulate: () => T;
+  /** Errors the caller handles and logs itself (kept out of the receipts log). */
+  quietError?: (e: unknown) => boolean;
 }
 
 interface IdemResult<T> {
@@ -615,7 +623,7 @@ async function runIdempotentTx<T>(spec: IdemSpec<T>): Promise<IdemResult<T>> {
     rec.status = e instanceof InvokeError && !e.ambiguous ? 'failed' : 'unknown';
     rec.updatedAt = Date.now();
     save();
-    logTx({
+    if (!spec.quietError?.(e)) logTx({
       label: spec.label, hash: rec.hash, status: 'err',
       detail: rec.status === 'unknown'
         ? t('log.outcomeUnknown', { error: String(e) })
@@ -889,6 +897,10 @@ async function startDemo(): Promise<void> {
 }
 
 function resetDemo(): void {
+  // Reset deletes the keys in this browser. With a challenge still in
+  // flight that strands its stake, so ask first (one mis-tap otherwise).
+  const open = state.challenges.filter((c) => !c.example && !isTerminal(c.status)).length;
+  if (open > 0 && !window.confirm(t('demo.resetConfirm', { n: open }))) return;
   localStorage.removeItem(LS_KEY);
   state = freshState(); // poolId back to null — next Start demo generates a new pool
   pendingVotes.clear();
@@ -900,6 +912,10 @@ function resetDemo(): void {
   render();
   toast(t('demo.resetToast'));
 }
+
+/** 1e-8 → "0.00000001": numbers shown in messages never use exponent form. */
+const plainNumber = (n: number): string =>
+  /e/i.test(String(n)) ? n.toFixed(8).replace(/\.?0+$/, '') : String(n);
 
 /** Returns true only when the challenge actually went live. */
 async function createChallenge(opts?: { goal: string; stake: number; fee: number; durationSecs: number; beneficiary?: string }): Promise<boolean> {
@@ -921,6 +937,13 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
   }
   if (!Number.isFinite(fee) || fee < MIN_FEE_XLM) {
     toast(t('create.feeMinimum', { min: MIN_FEE_XLM }), true);
+    return false;
+  }
+  // The contract caps the deposit at the stake (and at MAX_FEE_XLM): say so
+  // here instead of letting it revert with a raw InvalidAmount error.
+  const feeCap = feeCapError(stake, fee);
+  if (feeCap) {
+    toast(feeCap === 'aboveStake' ? t('create.feeAboveStake', { stake: plainNumber(stake) }) : t('create.feeAboveMax', { max: MAX_FEE_XLM }), true);
     return false;
   }
   if (!Number.isFinite(durationSecs) || durationSecs <= 0) {
@@ -946,7 +969,15 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
     const fingerprint = `goal=${goal} stake=${stake} fee=${fee} beneficiary=${beneficiary} pool=${state.poolId}`;
     // An earlier attempt may already have locked the money: let the retry find it instead.
     const retrying = Boolean(activeIdemRecord('create_challenge', target, fingerprint));
-    const balance = deployed() && !retrying ? await nativeBalance(me.publicKey) : null;
+    const [balance, friendActive] = deployed() && !retrying
+      ? await Promise.all([nativeBalance(me.publicKey), accountActive(beneficiary)])
+      : [null, null];
+    // An address nobody has funded can't sign the accept, so the stake
+    // would just sit locked until the accept window runs out.
+    if (friendActive === false) {
+      toast(t('create.beneficiaryNotActive'), true);
+      return false;
+    }
     const spendable = balance === null ? Infinity : Math.max(0, Math.floor(balance - 3)); // account reserve + network fees
     if (stake + fee > spendable) {
       toast(t('create.notEnough', { total: stake + fee, spendable }), true);
@@ -1017,14 +1048,14 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
     const ch: Challenge = {
       id, challenger: me.publicKey, challengerLabel: 'You', beneficiary,
       beneficiaryLabel: beneficiary === state.counterparty ? 'Your friend' : labelFor(beneficiary), goal, stakeXlm: stake, feeXlm: fee,
-      deadline: Date.now() + durationSecs * 1000,
+      deadline: chainNowMs() + durationSecs * 1000,
       code: `POP-${randomCode()}`,
       status: 0, proofHash: '', proofUri: '', jury: [], outcome: 0,
       votes: {}, createdAt: Date.now(),
       poolId: state.poolId ?? undefined,
       voteWindowSecs: VOTE_WINDOW_SECS, voteDeadline: null,
       objectionWindowSecs: OBJECTION_WINDOW_SECS, objectionDeadline: null,
-      acceptDeadline: Date.now() + ACCEPT_WINDOW_SECS * 1000,
+      acceptDeadline: chainNowMs() + ACCEPT_WINDOW_SECS * 1000,
       durationSecs,
     };
     state.challenges.unshift(ch);
@@ -1094,7 +1125,7 @@ async function submitProof(ch: Challenge): Promise<void> {
     ch.proofPhoto = photo || ch.proofPhoto;
     ch.proofText = form.proofCaption.trim();
     ch.status = 1;
-    ch.objectionDeadline = Date.now() + (ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS) * 1000;
+    ch.objectionDeadline = chainNowMs() + (ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS) * 1000;
     save();
     await refreshFromChain(ch); // recovered: chain's proof_uri/hash win
     markIdemSynced(res.idemKey);
@@ -1127,11 +1158,11 @@ async function acceptChallenge(ch: Challenge): Promise<void> {
       simulate: () => undefined,
     });
     ch.status = 6;
-    ch.deadline = Date.now() + 5 * 60_000; // local estimate; refresh overwrites
+    ch.deadline = chainNowMs() + 5 * 60_000; // local estimate; refresh overwrites
     save();
     await refreshFromChain(ch);
     markIdemSynced(res.idemKey);
-    toast(t('toast.accepted', { left: fmtCountdown(ch.deadline - Date.now()), code: ch.code }));
+    toast(t('toast.accepted', { left: fmtCountdown(ch.deadline - chainNowMs()), code: ch.code }));
   } catch (e) {
     logTx({ label: 'accept_challenge', status: 'err', detail: String(e) });
     toast(humanizeError(e, t('action.accept')), true);
@@ -1188,7 +1219,7 @@ async function objectToProof(ch: Challenge): Promise<void> {
     const { value } = res;
     ch.jury = Array.isArray(value) && value.length ? (value as string[]).map(String) : ch.jury;
     ch.status = 2;
-    ch.voteDeadline = Date.now() + (ch.voteWindowSecs ?? VOTE_WINDOW_SECS) * 1000;
+    ch.voteDeadline = chainNowMs() + (ch.voteWindowSecs ?? VOTE_WINDOW_SECS) * 1000;
     if (!ch.jury.includes(state.actingJuror)) state.actingJuror = ch.jury[0] ?? '';
     save();
     await refreshFromChain(ch);
@@ -1524,6 +1555,7 @@ async function settle(ch: Challenge): Promise<void> {
       },
       send: (opts) => chain.settle(keypairOf(me), ch.id, opts),
       simulate: () => undefined,
+      quietError: (e) => simErrorIs(e, 18, 'TooEarly'), // logged below as "waiting", not as a raw error
         });
         break;
       } catch (e) {
@@ -1537,10 +1569,11 @@ async function settle(ch: Challenge): Promise<void> {
           await sleep(5000);
           continue;
         }
+        if (simErrorIs(e, 18, 'TooEarly')) logTx({ label: `settle(#${ch.id})`, status: 'err', detail: String(e) });
         throw e;
       }
     }
-    if (ch.status === 6 && Date.now() > ch.deadline) {
+    if (ch.status === 6 && chainNowMs() > ch.deadline) {
       ch.status = 5; // ExpiredPaid — no proof, stake goes to beneficiary
       ch.outcome = 2;
     } else if (ch.status === 0) {
@@ -1783,12 +1816,66 @@ function roleGuideKey(ch: Challenge | undefined): MessageKey {
   return `roleGuide.${state.role}` as MessageKey;
 }
 
+/** Device clock vs chain clock. Transactions carry a 2-minute validity
+ *  window stamped with the device clock, so a slow clock makes every one
+ *  of them expire before it lands, and a fast clock shows deadlines as
+ *  passed early. We cannot fix the clock; we can say so. */
+let deviceClockSkewSecs = 0;
+async function checkDeviceClock(): Promise<void> {
+  const first = await latestLedgerClock();
+  if (!first) return; // offline or network down: nothing to compare against
+  let skew = clockSkewSecs(Date.now(), first.closedAtMs);
+  if (clockCorrectionMsFor(skew) > 0) {
+    // "Device is fast" is also what a stalled RPC looks like. Only believe
+    // it if the chain has moved on by the time we look again.
+    await sleep(7000);
+    const second = await latestLedgerClock();
+    if (!second || second.sequence <= first.sequence) return;
+    skew = clockSkewSecs(Date.now(), second.closedAtMs);
+  }
+  const correction = clockCorrectionMsFor(skew);
+  const changed = clockSkewProblem(skew) !== clockSkewProblem(deviceClockSkewSecs)
+    || correction !== clockCorrectionMsFor(deviceClockSkewSecs);
+  deviceClockSkewSecs = skew;
+  setClockCorrectionMs(correction);
+  if (changed) render();
+}
+function clockWarningHtml(): string {
+  const problem = clockSkewProblem(deviceClockSkewSecs);
+  if (!problem) return '';
+  const min = Math.max(1, Math.round(Math.abs(deviceClockSkewSecs) / 60));
+  return `<p class="clock-warn" role="alert">${t(problem === 'slow' ? 'clock.slow' : 'clock.fast', { min })}</p>`;
+}
+
+/** After a role switch, land where that role acts. The arena card can be
+ *  several phone screens tall (proof, jury cards, money flow), so when the
+ *  role's action control sits below the first screen of the arena, centre
+ *  the control itself instead of the top of the card. */
+function scrollToRoleAction(): void {
+  const arena = document.getElementById('arena');
+  const wanted = state.role === 'juror'
+    ? ['.vote-row', '[data-action="reveal"]', '[data-action="auto-reveal"]', '#actingJuror']
+    : state.role === 'friend' ? ['[data-action="accept"]', '[data-action="object"]'] : [];
+  let action: HTMLElement | null = null;
+  for (const sel of wanted) {
+    action = arena?.querySelector<HTMLElement>(sel) ?? null;
+    if (action) break;
+  }
+  if (arena && action &&
+      action.getBoundingClientRect().bottom - arena.getBoundingClientRect().top > window.innerHeight * 0.7) {
+    action.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  (state.role === 'challenger' ? document.getElementById('create') : arena)
+    ?.scrollIntoView({ behavior: 'smooth' });
+}
+
 function flowHtml(): string {
   const ch = activeChallenge();
   const now = flowStep(ch);
   const done = Boolean(ch && !ch.example && isTerminal(ch.status));
   const labels = [1, 2, 3, 4].map((n) => t(`flow.${n}` as MessageKey));
-  return `<div class="flow-bar" aria-label="${esc(t('flow.now', { n: now }))}">
+  return `${clockWarningHtml()}<div class="flow-bar" aria-label="${esc(t('flow.now', { n: now }))}">
     <div class="flow-steps">${labels.map((label, i) => `
       <span class="flow-step ${done || i + 1 < now ? 'done' : i + 1 === now ? 'now' : ''}">${done || i + 1 < now ? '✓' : '①②③④'[i]} ${label}</span>`).join('')}
     </div>
@@ -1912,7 +1999,7 @@ function deadlineHtml(ch: Challenge): string {
     ? t('time.startsWhenAcceptedFor', { window: fmtWindow(ch.durationSecs) })
     : t('time.startsWhenAccepted');
   if (ch.status !== 6) return t('time.proofIn');
-  const left = ch.deadline - Date.now();
+  const left = ch.deadline - chainNowMs();
   return `<span class="countdown ${left <= 0 ? 'urgent' : ''}" data-countdown="${ch.deadline}">${fmtCountdown(left)}</span>`;
 }
 
@@ -2079,13 +2166,23 @@ function inviteHtml(ch: Challenge): string {
 function activeChallengeHtml(): string {
   const ch = activeChallenge();
   if (!ch) {
-    return `<div class="card" id="arena"><span class="tag">${t('arena.tag')}</span>
+    // Once the demo is set up the right column (accounts + receipts) is
+    // much taller than this card, so on wide screens the empty arena grows
+    // to fill the column and carries a "what happens next" guide.
+    const guide = state.accounts.length ? `<div class="arena-guide">
+        <h3>${t('arena.guideTitle')}</h3>
+        <ol class="guide-steps">${[1, 2, 3, 4].map((n) => `
+          <li><span class="n">${'①②③④'[n - 1]}</span><span>${t(`arena.guide.${n}` as MessageKey)}</span></li>`).join('')}
+        </ol>
+        <button class="btn" data-action="replay-start" style="margin-top:16px">${t('hero.howReplayBtn')}</button>
+      </div>` : '';
+    return `<div class="card arena-empty" id="arena"><span class="tag">${t('arena.tag')}</span>
       <h2>${t('arena.noChallenge')}</h2>
       <p class="sub">${t('arena.noChallengeSub')}</p>
       <div class="empty">${state.role === 'friend' ? t('arena.emptyFriend')
-        : state.role === 'juror' ? t('arena.emptyJuror') : t('arena.createToEnter')}</div></div>`;
+        : state.role === 'juror' ? t('arena.emptyJuror') : t('arena.createToEnter')}</div>${guide}</div>`;
   }
-  const now = Date.now();
+  const now = chainNowMs();
   const expired = now > ch.deadline;
   const mine = Boolean(accountByKey(ch.challenger)); // this device can act as the challenger
   const watcher = watching(ch);
@@ -2211,14 +2308,14 @@ function activeChallengeHtml(): string {
           <p class="sub" style="margin-top:12px">${allCommitted
             ? t('jury.committedAllIn', { name: esc(labelFor(acting)) })
             : t('jury.committedWaiting', { name: esc(labelFor(acting)), n: jurySize - committed })}</p>
-          <button class="btn lime" data-action="reveal" ${busy || !allCommitted ? 'disabled' : ''}>${t('jury.revealMine')}</button>`
+          <button class="btn lime" data-action="reveal" ${busy ? 'disabled' : ''}>${t('jury.revealMine')}</button>`
         : `<p class="sub" style="margin-top:12px">${t('jury.revealedCount', { revealed, total: jurySize })}</p>`}
       ` : `
         <p class="sub">${t('jury.blindSub', { total: jurySize })}</p>
         <button class="btn" data-action="role-juror">${t('jury.switchView')}</button>`}
       ${voteExpired ? '' : `<div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
         ${committed < jurySize && votableHere ? `<button class="btn small" data-action="auto-commit" ${busy ? 'disabled' : ''}>${t('jury.autoCommit')}</button>` : ''}
-        ${allCommitted && revealableHere ? `<button class="btn small lime" data-action="auto-reveal" ${busy ? 'disabled' : ''}>${t('jury.autoReveal')}</button>` : ''}
+        ${revealableHere ? `<button class="btn small lime" data-action="auto-reveal" ${busy ? 'disabled' : ''}>${t('jury.autoReveal')}</button>` : ''}
       </div>
       ${!allCommitted && !votableHere ? `<p class="hint">${t('jury.remainingElsewhere', { n: jurySize - committed })}</p>` : ''}
       ${allCommitted && !revealableHere && revealed < jurySize ? `<p class="hint">${t('jury.hiddenElsewhere', { n: jurySize - revealed })}</p>` : ''}`}
@@ -2302,6 +2399,7 @@ function createCardHtml(): string {
       <button class="btn" data-action="timeout-demo" ${busy || !ready ? 'disabled' : ''}>${t('create.timeoutDemo')}</button>
     </div>
     ${busy === 'create' ? `<p class="hint" role="status" style="margin-top:10px"><span class="spin">◌</span> ${t('create.waiting')}</p>` : ''}
+    ${unresolvedCreateGoal() ? `<p class="hint" role="status" style="margin-top:10px"><span class="spin">◌</span> ${t('create.checkingPrev', { goal: esc(unresolvedCreateGoal()) })}</p>` : ''}
     ${ready ? '' : `<p class="hint" style="margin-top:10px">${state.accounts.length
       ? t('create.hintFinishSetup') : t('create.hintStartDemo')}</p>`}
   </div>`;
@@ -2323,7 +2421,7 @@ function accountsCardHtml(): string {
     const seed = JUROR_SEEDS.find((s) => s.label === a.label);
     return `<div class="entry" style="display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:2px dashed #0a0a0f22">
       <span>${a.role === 'challenger' ? '🙋' : a.role === 'friend' ? '👀' : seed?.avatar ?? '🧑'} <b>${esc(displayLabel(a.label))}</b>
-        <span class="kind ${a.kind === 1 ? 'ai' : 'human'}" style="font-family:var(--font-mono);font-size:.62rem;font-weight:700;border:2px solid var(--ink);border-radius:999px;padding:1px 7px;${a.kind === 1 ? 'background:var(--violet);color:#fff' : 'background:var(--cyan)'}">${a.role === 'challenger' ? t('role.challengerPlain') : a.role === 'friend' ? t('role.friendPlain') : a.kind === 1 ? t('role.aiAgent') : t('role.humanJuror')}</span></span>
+        <span class="kind ${a.kind === 1 ? 'ai' : 'human'}" style="font-family:var(--font-mono);font-size:.75rem;font-weight:700;border:2px solid var(--ink);border-radius:999px;padding:1px 7px;white-space:nowrap;display:inline-block;${a.kind === 1 ? 'background:var(--violet);color:#fff' : 'background:var(--cyan)'}">${a.role === 'challenger' ? t('role.challengerPlain') : a.role === 'friend' ? t('role.friendPlain') : a.kind === 1 ? t('role.aiAgent') : t('role.humanJuror')}</span></span>
       <span class="mono small"><a href="${explorerAccountUrl(a.publicKey)}" target="_blank" rel="noopener" title="${esc(a.publicKey)}">${shortAddr(a.publicKey)}</a>
       ${a.funded ? t('accounts.funded') : t('accounts.notFunded')}${a.role === 'juror' ? `${t('accounts.bondRep', { bond: a.stakeXlm, rep: a.reputation })}${a.registered ? t('accounts.inPool') : t('accounts.notRegistered')}` : ''}</span>
     </div>`;
@@ -2399,13 +2497,13 @@ function poolHtml(): string {
 
 function challengesHtml(): string {
   const rows = (showAllBoard ? state.challenges : state.challenges.slice(0, 3)).map((ch) => `<tr class="clickable ${activeChallenge()?.id === ch.id ? 'active-row' : ''}" data-action="select-challenge" data-id="${ch.id}">
-    <td class="mono">#${ch.id}${ch.example ? `<br/><span class="muted">${t('board.example')}</span>` : ''}</td>
-    <td><b>${esc(displayGoal(ch))}</b><br/><span class="small muted">${t('board.paysOnFail', {
+    <td class="mono c-id">#${ch.id}${ch.example ? `<br/><span class="muted">${t('board.example')}</span>` : ''}</td>
+    <td class="c-goal"><b>${esc(displayGoal(ch))}</b><br/><span class="small muted">${t('board.paysOnFail', {
       challenger: esc(displayLabel(ch.challengerLabel)), beneficiary: esc(displayLabel(ch.beneficiaryLabel)) })}</span></td>
-    <td><b>${ch.stakeXlm} XLM</b><br/><span class="small muted">${t('board.fee', { fee: ch.feeXlm })}</span></td>
-    <td><span class="status ${STATUS_CLASS[ch.status]}">${statusLabel(ch.status)}</span>
+    <td class="c-stake"><b>${ch.stakeXlm} XLM</b><br/><span class="small muted">${t('board.fee', { fee: ch.feeXlm })}</span></td>
+    <td class="c-status"><span class="status ${STATUS_CLASS[ch.status]}">${statusLabel(ch.status)}</span>
       ${ch.outcome ? `<br/><span class="small">${ch.outcome === 1 ? t('board.pass') : t('board.fail')}</span>` : ''}</td>
-    <td>${isTerminal(ch.status) ? '—' : deadlineHtml(ch)}</td>
+    <td class="c-clock">${isTerminal(ch.status) ? '' : deadlineHtml(ch)}<span class="c-none">${isTerminal(ch.status) ? '—' : ''}</span></td>
   </tr>`).join('');
 
   // Leaderboard: challengers by record, jurors by reputation.
@@ -2483,7 +2581,7 @@ function render(): void {
 
   <main id="play">
     ${flowHtml()}
-    <div class="grid">
+    <div class="grid play">
       <div>${createCardHtml()}${activeChallengeHtml()}</div>
       <div>${accountsCardHtml()}${txLogHtml()}</div>
     </div>
@@ -2543,13 +2641,12 @@ document.addEventListener('click', (ev) => {
         // Land on the area that role acts in: challenger creates, friend
         // and juror decide in the arena (on mobile #play is a screen away
         // from the buttons they came for).
-        document.getElementById(state.role === 'challenger' ? 'create' : 'arena')
-          ?.scrollIntoView({ behavior: 'smooth' });
+        scrollToRoleAction();
         break;
       }
       case 'role-juror':
         state.role = 'juror'; invalidateBalances(); save(); render();
-        document.getElementById('arena')?.scrollIntoView({ behavior: 'smooth' });
+        scrollToRoleAction();
         break;
       case 'lang': {
         const next = target.dataset.lang as Locale | undefined;
@@ -2693,7 +2790,7 @@ document.addEventListener('input', (ev) => {
 // Countdown ticker — update clocks in place; re-render once when one expires.
 let expiryRenderedFor = '';
 window.setInterval(() => {
-  const now = Date.now();
+  const now = chainNowMs();
   document.querySelectorAll<HTMLElement>('[data-countdown]').forEach((el) => {
     const deadline = Number(el.dataset.countdown);
     if (el.textContent !== t('time.done') && el.textContent !== '—') {
@@ -2860,6 +2957,10 @@ async function recoverPendingCreates(): Promise<boolean> {
           if (recovery === 'expired') {
             // Past the tx timeout and not on chain: it never landed.
             rec.status = 'failed'; rec.updatedAt = Date.now(); save();
+            const lostGoal = String(rec.meta?.goal ?? '');
+            logTx({ label: 'create_challenge', status: 'err', detail: t('create.notLanded', { goal: lostGoal }) });
+            render();
+            toast(t('create.notLanded', { goal: lostGoal }), true);
           } else {
             stillPending = true; // may still land — scan again next tick
           }
@@ -2876,6 +2977,15 @@ async function recoverPendingCreates(): Promise<boolean> {
 
 let createRecoveryTimer: number | undefined;
 let createRecoveryTicks = 0;
+/** A create this browser sent but never saw confirmed (reload mid-create):
+ *  shown in the form so the wait is not silent. */
+function unresolvedCreateGoal(): string {
+  if (busy === 'create') return '';
+  const rec = (state.idem ?? []).find((r) =>
+    r.op === 'create_challenge' && r.meta?.goal &&
+    pendingCreateRecoveryState(r, Date.now(), TX_VALIDITY_MS + TX_GRACE_MS) !== 'done');
+  return rec ? String(rec.meta?.goal ?? '') : '';
+}
 function scheduleCreateRecovery(): void {
   if (createRecoveryTimer !== undefined) return;
   const tick = async (): Promise<void> => {
@@ -2894,6 +3004,9 @@ function scheduleCreateRecovery(): void {
 // Restore beneficiary pre-fill for returning demo users.
 if (!form.beneficiary) form.beneficiary = challengerAccount() ? (friendAccount()?.publicKey ?? '') : (state.counterparty ?? '');
 render();
+setClockFirstCheck(checkDeviceClock());
+window.setInterval(() => { void checkDeviceClock(); }, 5 * 60 * 1000);
+window.addEventListener('online', () => { void checkDeviceClock(); });
 void importInvite().then(async (imported) => {
   if (imported) {
     render();
