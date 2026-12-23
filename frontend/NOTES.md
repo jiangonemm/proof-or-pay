@@ -44,13 +44,14 @@ Soroban calls automatically, and every write then shows its hash linked to
    the transaction log, never into a toast). Accounts + `poolId` persist in
    `localStorage` (`proof-or-pay-v2`); "Reset demo" wipes them and the next Start demo
    generates fresh accounts and a fresh pool. Testnet only — never fund these keys for real.
-2. **Create challenge** — goal, commitment stake (> 0), jury-fee deposit (**minimum 1 XLM**, refunded unless a jury convenes and you lose), duration, friend/beneficiary address. Calls `create_challenge(..., appeal_window_secs=60, vote_window_secs=600, accept_window_secs=3600, objection_window_secs=45)`. Then the friend must `accept_challenge` (same device button, or invite link `#invite=...` carrying the testnet demo friend identity + proof photo in the fragment) or `decline_challenge` for a full refund.
+2. **Create challenge** — goal, commitment stake (> 0), jury-fee deposit (**minimum 1 XLM**, refunded unless a jury convenes and you lose), duration, friend/beneficiary address. Calls `create_challenge(..., appeal_window_secs=60, vote_window_secs=600, accept_window_secs=86400, objection_window_secs=600)`. Then the friend must `accept_challenge` (same device button, or invite link `#invite=...` carrying the testnet demo friend identity + proof photo in the fragment) or `decline_challenge` for a full refund.
 3. **Submit proof** — upload a proof photo showing the code (downscaled JPEG in
    localStorage; or generate a demo proof card; or paste a link) plus caption with the
    code; anchors `sha256(photo)` via `submit_proof` with URI `pop-photo://sha256/<hash>`.
-   Photo is displayed next to its hash for friend/jurors. AI juror is rule-based, no
+   Photo is displayed next to its hash for friend/jurors. The photo travels in the invite link, so a friend on
+   another device needs the **updated** link after the proof is in. AI juror is rule-based, no
    vision: code in caption + photo hash matches anchored hash.
-4. **Default pass or objection** — proof passes by default after the 45s objection
+4. **Default pass or objection** — proof passes by default after the 10-minute objection
    window (settle refunds all). Friend `object_to_proof` posts a matching deposit and
    convenes 3 of the 8 bonded jurors; loser pays the jury.
 5. **Blind vote** — flip the top-right switch to **Juror view**, pick which drawn juror you are
@@ -107,7 +108,17 @@ outside `#app`, so re-rendering never wipes a toast.
 - `settle` is callable by anyone (frontend signs with the challenger demo account) and handles
   the decided case, the expired-no-proof case (`ExpiredPaid`), and the vote-deadline-passed
   case with unrevealed votes.
-- Appeal window 60 s, vote window 600 s, accept window 3600 s, objection window 45 s; appeal deposit = fee deposit; deposit minimum 1 XLM.
+- Appeal window 60 s, vote window 600 s, accept window 86400 s (24 h), objection window 600 s; appeal deposit = fee deposit; deposit minimum 1 XLM.
+
+## Two devices, many visitors
+
+- **One cast per browser.** An invite never replaces the jury pool or juror keys of a browser that already ran its own
+  demo. If that visitor objects, the jurors vote in the challenger's browser and the result syncs back.
+- **Votes come from the chain.** The contract has no view for votes, so `readJuryVotes()` reads the `Commits(id)` /
+  `Reveals(id)` storage entries. Salts stay on the device that committed: only that device can reveal.
+  Background reads that started before a write, or that report an older round, are dropped so they can't erase a salt.
+- **Simultaneous creates.** Challenge ids come from one global counter, so creates simulated in the same ledger collide
+  and all but one trap (no stake moves). `create_challenge` re-prepares and retries, but never after an ambiguous result.
 
 ## Wording
 
