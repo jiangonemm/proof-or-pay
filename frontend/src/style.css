@@ -432,3 +432,28 @@ html[lang^="zh"] .hero h1{line-height:1.2}
 /* a button that is working shows its progress text; the usual disabled fade
    left that text pale grey on a real phone */
 .btn:disabled:has(.spin){opacity:.8}
+
+/* ---- phone slimming: same look, less to scroll past ---- */
+.only-phone{display:none}
+.linkish{border:0;background:none;padding:6px 0;margin-left:4px;font:inherit;font-weight:700;
+  text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+@media(max-width:640px){
+  .only-wide{display:none}
+  .only-phone{display:block}
+  .linkish{display:inline}
+  /* goal presets: one swipeable row instead of a screen of stacked chips; the
+     row runs to the card edge and fades there, so it reads as "more this way" */
+  .preset-row{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;
+    margin-right:-18px;padding:2px 30px 4px 0;
+    -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 34px),transparent);
+    mask-image:linear-gradient(90deg,#000 calc(100% - 34px),transparent)}
+  .preset-row::-webkit-scrollbar{display:none}
+  .preset{flex:0 0 auto;white-space:nowrap}
+  /* the 30-second replay starts folded: title, one line and a play button */
+  .replay:not(.open) .replay-body{display:none}
+  .replay.open .replay-open-btn{display:none}
+  .replay:not(.open) .sub{margin-bottom:12px}
+  /* the page scrolls to the arena after a create: leave room above it for the
+     toast that announces the new challenge, so the title stays readable */
+  #arena{scroll-margin-top:84px}
+}
