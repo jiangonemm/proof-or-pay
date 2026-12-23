@@ -150,6 +150,28 @@ export function isBadSequenceError(e: unknown): boolean {
   return /tx_bad_seq|bad_seq|sequence.*(mismatch|too (low|high))|invalid sequence/i.test(String(e));
 }
 
+/**
+ * The network refused the transaction because its fee bid was below what a
+ * busy ledger demanded (testnet surge pricing). Nothing was queued, so it is
+ * safe to re-send with a higher bid.
+ */
+export function isInsufficientFeeError(e: unknown): boolean {
+  return /insufficient_?fee/i.test(String(e));
+}
+
+/**
+ * Inclusion-fee bids in stroops, tried in order. A bid is a ceiling, not a
+ * price: a quiet ledger still charges the 100-stroop base fee, so the first
+ * bid costs nothing extra in normal times. The 100-stroop bid used before was
+ * refused whenever testnet surged (observed minimum then: ~780,000 stroops).
+ */
+export const INCLUSION_FEE_BIDS = [1_000_000, 5_000_000, 20_000_000] as const;
+
+export function inclusionFeeBid(feeAttempt: number): string {
+  const i = Math.max(0, Math.min(Math.floor(feeAttempt) || 0, INCLUSION_FEE_BIDS.length - 1));
+  return String(INCLUSION_FEE_BIDS[i]);
+}
+
 /** Contract cap on the jury-fee deposit, in XLM (MAX_FEE in the contract). */
 export const MAX_FEE_XLM = 10_000;
 

@@ -1,6 +1,8 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
-import { MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections } from './logic';
+import {
+  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError,
+} from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
 import {
@@ -365,6 +367,7 @@ function humanizeError(e: unknown, action: string): string {
   const raw = String(e).toLowerCase();
   if (e instanceof InvokeError && e.ambiguous) return t('err.ambiguous', { action });
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return t('err.offline', { action });
+  if (isInsufficientFeeError(e)) return t('err.networkBusy', { action });
   if (raw.includes('insufficient') || raw.includes('balance') || raw.includes('underfunded')) {
     return t('err.insufficient', { action });
   }
@@ -2400,8 +2403,9 @@ function createCardHtml(): string {
     </div>
     ${busy === 'create' ? `<p class="hint" role="status" style="margin-top:10px"><span class="spin">◌</span> ${t('create.waiting')}</p>` : ''}
     ${unresolvedCreateGoal() ? `<p class="hint" role="status" style="margin-top:10px"><span class="spin">◌</span> ${t('create.checkingPrev', { goal: esc(unresolvedCreateGoal()) })}</p>` : ''}
-    ${ready ? '' : `<p class="hint" style="margin-top:10px">${state.accounts.length
-      ? t('create.hintFinishSetup') : t('create.hintStartDemo')}</p>`}
+    ${ready ? '' : `<p class="hint" style="margin-top:10px">${busy === 'demo'
+      ? `<span class="spin">◌</span> ${t('create.hintSetupRunning')}`
+      : state.accounts.length ? t('create.hintFinishSetup') : t('create.hintStartDemo')}</p>`}
   </div>`;
 }
 
@@ -2419,7 +2423,7 @@ function accountsCardHtml(): string {
   }
   const rows = (showAllAccounts ? state.accounts : state.accounts.slice(0, 4)).map((a) => {
     const seed = JUROR_SEEDS.find((s) => s.label === a.label);
-    return `<div class="entry" style="display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:2px dashed #0a0a0f22">
+    return `<div class="entry acct-row">
       <span>${a.role === 'challenger' ? '🙋' : a.role === 'friend' ? '👀' : seed?.avatar ?? '🧑'} <b>${esc(displayLabel(a.label))}</b>
         <span class="kind ${a.kind === 1 ? 'ai' : 'human'}" style="font-family:var(--font-mono);font-size:.75rem;font-weight:700;border:2px solid var(--ink);border-radius:999px;padding:1px 7px;white-space:nowrap;display:inline-block;${a.kind === 1 ? 'background:var(--violet);color:#fff' : 'background:var(--cyan)'}">${a.role === 'challenger' ? t('role.challengerPlain') : a.role === 'friend' ? t('role.friendPlain') : a.kind === 1 ? t('role.aiAgent') : t('role.humanJuror')}</span></span>
       <span class="mono small"><a href="${explorerAccountUrl(a.publicKey)}" target="_blank" rel="noopener" title="${esc(a.publicKey)}">${shortAddr(a.publicKey)}</a>
@@ -2463,7 +2467,7 @@ function txLogHtml(): string {
         <span class="${entry.status === 'ok' ? 'ok' : entry.status === 'err' ? 'err' : 'pend'}">${entry.status === 'ok' ? '✓' : entry.status === 'err' ? '✗' : entry.status === 'sim' ? '◇' : '…'}</span>
         <span>${esc(entry.label)}${entry.detail ? ` <span class="muted">— ${esc(entry.detail)}</span>` : ''}</span>
         ${entry.hash ? `<a href="${explorerTxUrl(entry.hash)}" target="_blank" rel="noopener">${esc(entry.hash.slice(0, 16))}… ↗</a>` : ''}
-        <span class="muted">${new Date(entry.time).toLocaleTimeString()}</span>
+        <span class="muted">${new Date(entry.time).toLocaleTimeString(getLocale() === 'zh' ? 'zh-CN' : 'en-US')}</span>
       </div>`).join('')
     : `<div class="empty">${t('txlog.empty')}</div>`;
   return `<div class="card"><span class="tag">${t('txlog.tag')}</span>

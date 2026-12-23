@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
-  inviteMatchesContract, isBadSequenceError, pendingCreateRecoveryState,
+  INCLUSION_FEE_BIDS, inclusionFeeBid, inviteMatchesContract, isBadSequenceError, isInsufficientFeeError, pendingCreateRecoveryState,
   sanitizeInvite, setVoteSelection, settlementKind,
 } from '../src/logic.ts';
 
@@ -124,4 +124,23 @@ test('clock correction: off for a normal device, the full offset for a clock tha
   // 4 min fast
   assert.equal(clockCorrectionMsFor(245), 240_000);
   assert.equal(clockCorrectionMsFor(NaN), 0);
+});
+
+test('busy network: a refused fee bid is recognised and the next bid is higher', () => {
+  const refused = 'InvokeError: sendTransaction rejected register_verifier: {"fee_charged":"782418","result":"tx_insufficient_fee","ext":"v0"}';
+  assert.equal(isInsufficientFeeError(refused), true);
+  assert.equal(isInsufficientFeeError(new Error('txInsufficientFee')), true);
+  // an account that is short of XLM is a different problem and must not be retried as a fee bid
+  assert.equal(isInsufficientFeeError('tx_insufficient_balance'), false);
+  assert.equal(isInsufficientFeeError('op_underfunded'), false);
+  assert.equal(isBadSequenceError(refused), false);
+  // the first bid already clears the surge that refused the old 100-stroop bid
+  assert.ok(Number(inclusionFeeBid(0)) > 782418);
+  assert.ok(Number(inclusionFeeBid(1)) > Number(inclusionFeeBid(0)));
+  assert.ok(Number(inclusionFeeBid(2)) > Number(inclusionFeeBid(1)));
+  // bids stop at the last step and never exceed 2 XLM per transaction
+  assert.equal(inclusionFeeBid(99), String(INCLUSION_FEE_BIDS[INCLUSION_FEE_BIDS.length - 1]));
+  assert.ok(Number(inclusionFeeBid(99)) <= 20_000_000);
+  assert.equal(inclusionFeeBid(-3), inclusionFeeBid(0));
+  assert.equal(inclusionFeeBid(Number.NaN), inclusionFeeBid(0));
 });
