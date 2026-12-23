@@ -168,6 +168,15 @@ so a third language is a data change, not a code change:
   markup, user data is escaped by callers), then add one line to `LOCALES`
   in `index.ts`. The switch button, detection, and persistence come free.
   `frontend/test/i18n.test.mjs` guards key/placeholder parity.
+- Page structure (v3 layout, display only): header (logo, testnet + contract
+  pills, role switch, wallet chip showing the current role's demo account
+  and balance, language), slim hero (one line, one sentence, Stake it /
+  See how it works), a 4-step flow bar (stake → friend accepts → proof →
+  verdict/settle) with a per-role guide line, create + arena, accounts +
+  transaction log (trimmed with show-more), the merged replay/how-it-works
+  section (the 5 rules are chapters of the 30-second replay), jury pool
+  (first 4 + expand), challenges & leaderboard (first 3 + expand), footer
+  with GitHub + contract links. No marquee/banner; GitHub lives in the footer.
 - Scope: every user-facing string goes through the catalog — nav, hero,
   replay, forms, arena states, jury pool, leaderboard, toasts, errors,
   countdowns, status labels. Proper nouns (Proof or Pay, Stellar, XLM,

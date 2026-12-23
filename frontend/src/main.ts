@@ -221,6 +221,12 @@ let pendingVote: boolean | null = null;
 let pendingPhoto = ''; // data URL chosen/generated for the next proof
 let pendingPhotoFor: number | null = null; // challenge the pending photo belongs to
 let toastTimer: number | undefined;
+// Display-only view state (v3 layout): show-more toggles + wallet balance.
+let showAllPool = false;
+let showAllBoard = false;
+let showAllTx = false;
+let showAllAccounts = false;
+const balanceCache = new Map<string, { amount: number | null; at: number }>();
 
 // Demo timing / contract minimums (kept in sync with the contract).
 const APPEAL_WINDOW_SECS = 60; // long enough for a judge to read the verdict and actually click Appeal; settle unlocks after
@@ -1767,6 +1773,55 @@ let replayStep = 0;
 let replayPlaying = false;
 let replayTimer: number | undefined;
 
+/** The account the current role acts as (wallet chip in the header). */
+function roleAccount(): Account | undefined {
+  if (state.role === 'friend') return friendAccount() ?? challengerAccount();
+  if (state.role === 'juror') return accountByKey(state.actingJuror) ?? jurorAccounts()[0];
+  return challengerAccount() ?? friendAccount();
+}
+
+function walletChipHtml(): string {
+  const acc = roleAccount();
+  if (!acc) {
+    return `<button class="wallet-chip off" data-action="hero-stake" ${busy ? 'disabled' : ''}>${t('nav.walletNotConnected')}</button>`;
+  }
+  const cached = balanceCache.get(acc.publicKey);
+  if (deployed() && acc.funded && (!cached || Date.now() - cached.at > 20000)) {
+    balanceCache.set(acc.publicKey, { amount: cached?.amount ?? null, at: Date.now() });
+    void nativeBalance(acc.publicKey).then((amount) => {
+      const prev = balanceCache.get(acc.publicKey)?.amount;
+      balanceCache.set(acc.publicKey, { amount, at: Date.now() });
+      if (amount !== prev) render();
+    });
+  }
+  const bal = cached?.amount;
+  const balText = bal === null || bal === undefined ? '…' : `${bal >= 1000 ? Math.round(bal).toLocaleString('en-US') : fmtNum(bal)} XLM`;
+  return `<a class="wallet-chip" href="${explorerAccountUrl(acc.publicKey)}" target="_blank" rel="noopener"
+    title="${esc(t('nav.walletTitle', { addr: acc.publicKey }))}">👛 ${esc(shortAddr(acc.publicKey))} · ${balText}</a>`;
+}
+
+/** 4-step flow: 1 stake, 2 friend accepts, 3 proof, 4 verdict/settle. */
+function flowStep(ch: Challenge | undefined): number {
+  if (!ch || ch.example) return 1;
+  if (ch.status === 0) return 2;
+  if (ch.status === 6) return 3;
+  return 4;
+}
+
+function flowHtml(): string {
+  const ch = activeChallenge();
+  const now = flowStep(ch);
+  const done = Boolean(ch && !ch.example && isTerminal(ch.status));
+  const labels = [1, 2, 3, 4].map((n) => t(`flow.${n}` as MessageKey));
+  return `<div class="flow-bar" aria-label="${esc(t('flow.now', { n: now }))}">
+    <div class="flow-steps">${labels.map((label, i) => `
+      <span class="flow-step ${done || i + 1 < now ? 'done' : i + 1 === now ? 'now' : ''}">${done || i + 1 < now ? '✓' : '①②③④'[i]} ${label}</span>`).join('')}
+    </div>
+    <div class="flow-track"><div style="width:${done ? 100 : now * 25}%"></div></div>
+    <p class="role-guide">${t(`roleGuide.${state.role}` as MessageKey)}</p>
+  </div>`;
+}
+
 function replayStageHtml(): string {
   const step = replaySteps()[replayStep];
   const last = replayStep === REPLAY_COUNT - 1;
@@ -1797,11 +1852,22 @@ function replayStageHtml(): string {
 }
 
 function replayHtml(): string {
+  // Merged "how it works": the 5 rules are chapters of the 30s replay.
+  const chapterStep = [0, 0, 1, 2, 5];
+  const chapters = [1, 2, 3, 4, 5].map((n, i) => {
+    const active = replayStep >= chapterStep[i] && (i === 4 || replayStep < chapterStep[i + 1] || chapterStep[i + 1] === chapterStep[i]);
+    return `<button class="chapter ${active ? 'now' : ''}" data-action="replay-goto" data-step="${chapterStep[i]}"
+      title="${esc(t(`how.${n}.body` as MessageKey))}">${n}. ${t(`how.${n}.title` as MessageKey)}</button>`;
+  }).join('');
   return `<section class="card replay" id="replay">
     <span class="tag coral">${t('replay.tag')}</span>
-    <h2>${t('replay.title')}</h2>
-    <p class="sub">${t('replay.sub')}</p>
+    <h2>${t('howReplay.title')}</h2>
+    <p class="sub">${t('howReplay.sub')}</p>
+    <div class="chapters">${chapters}</div>
     <div id="replay-stage">${replayStageHtml()}</div>
+    <ul class="rule-lines">
+      <li>${t('howReplay.rule1')}</li><li>${t('howReplay.rule2')}</li><li>${t('howReplay.rule3')}</li>
+    </ul>
   </section>`;
 }
 
@@ -1809,6 +1875,10 @@ function replayHtml(): string {
 function paintReplay(): void {
   const el = document.getElementById('replay-stage');
   if (el) el.innerHTML = replayStageHtml();
+  document.querySelectorAll<HTMLElement>('.chapter').forEach((chip, i) => {
+    const starts = [0, 0, 1, 2, 5];
+    chip.classList.toggle('now', replayStep >= starts[i] && (i === 4 || replayStep < starts[i + 1] || starts[i + 1] === starts[i]));
+  });
 }
 
 function stopReplay(): void {
@@ -1869,23 +1939,6 @@ function deadlineHtml(ch: Challenge): string {
   if (ch.status !== 6) return t('time.proofIn');
   const left = ch.deadline - Date.now();
   return `<span class="countdown ${left <= 0 ? 'urgent' : ''}" data-countdown="${ch.deadline}">${fmtCountdown(left)}</span>`;
-}
-
-function stepperHtml(ch: Challenge | undefined): string {
-  const steps = [1, 2, 3, 4, 5, 6].map((n) => t(`step.${n}` as MessageKey));
-  let current = 0;
-  if (ch) {
-    if (ch.status === 4 || ch.status === 5 || ch.status === 7) current = 6;
-    else if (ch.status === 3) current = 5;
-    else if (ch.status === 2) current = 4;
-    else if (ch.status === 1) current = 3;
-    else if (ch.status === 6) current = 2;
-    else current = 1;
-  }
-  return `<div class="stepper">${steps.map((s, i) => `
-    <div class="step ${i < current ? 'done' : i === current ? 'now' : 'locked'}">
-      <span class="n">${i < current ? '✓' : i + 1}</span>${s}
-    </div>`).join('')}</div>`;
 }
 
 function jurorCardHtml(ch: Challenge, key: string): string {
@@ -2063,8 +2116,8 @@ function activeChallengeHtml(): string {
     return `<div class="card"><span class="tag">${t('arena.tag')}</span>
       <h2>${t('arena.noChallenge')}</h2>
       <p class="sub">${t('arena.noChallengeSub')}</p>
-      ${stepperHtml(undefined)}
-      <div class="empty">${t('arena.createToEnter')}</div></div>`;
+      <div class="empty">${state.role === 'friend' ? t('arena.emptyFriend')
+        : state.role === 'juror' ? t('arena.emptyJuror') : t('arena.createToEnter')}</div></div>`;
   }
   const now = Date.now();
   const expired = now > ch.deadline;
@@ -2246,7 +2299,6 @@ function activeChallengeHtml(): string {
       <span class="status ${STATUS_CLASS[ch.status]}">${statusLabel(ch.status)}</span>
     </div>
     ${actionFirst ? actionHtml : ''}
-    ${stepperHtml(ch)}
     <div class="kv">
       <div class="cell"><div class="k">${t('arena.stake')}</div><div class="v">${ch.stakeXlm} XLM</div></div>
       <div class="cell"><div class="k">${t('arena.feeDeposit')}</div><div class="v">${ch.feeXlm} XLM</div></div>
@@ -2292,7 +2344,7 @@ function createCardHtml(): string {
     <p class="hint">${t('create.beneficiaryHint')}${state.counterparty && !challengerAccount() ? t('create.beneficiaryHintInvited') : ''}</p>
     <div style="margin-top:18px;display:flex;gap:12px;flex-wrap:wrap">
       <button class="btn coral big" data-action="create" ${busy || !ready ? 'disabled' : ''}>
-        ${busy === 'create' ? `<span class="spin">◌</span> ${t('create.locking')}` : t('create.lock')}</button>
+        ${busy === 'create' ? `<span class="spin">◌</span> ${t('create.locking')}` : t('create.lockNext')}</button>
       <button class="btn" data-action="timeout-demo" ${busy || !ready ? 'disabled' : ''}>${t('create.timeoutDemo')}</button>
     </div>
     ${ready ? '' : `<p class="hint" style="margin-top:10px">${state.accounts.length
@@ -2312,7 +2364,7 @@ function accountsCardHtml(): string {
       <p class="hint" style="margin-top:12px">${t('accounts.keysHint')}</p>
     </div>`;
   }
-  const rows = state.accounts.map((a) => {
+  const rows = (showAllAccounts ? state.accounts : state.accounts.slice(0, 4)).map((a) => {
     const seed = JUROR_SEEDS.find((s) => s.label === a.label);
     return `<div class="entry" style="display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:2px dashed #0a0a0f22">
       <span>${a.role === 'challenger' ? '🙋' : a.role === 'friend' ? '👀' : seed?.avatar ?? '🧑'} <b>${esc(displayLabel(a.label))}</b>
@@ -2332,6 +2384,7 @@ function accountsCardHtml(): string {
           funded: state.accounts.filter((a) => a.funded).length, accounts: state.accounts.length,
           registered: jurorAccounts().filter((j) => j.registered).length, jurors: jurorAccounts().length })}</p>
     ${rows}
+    ${state.accounts.length > 4 ? `<button class="more-btn" data-action="toggle-accounts">${showAllAccounts ? t('common.showLess') : t('accounts.showAll', { n: state.accounts.length })}</button>` : ''}
     ${demoError ? `<p class="hint" style="margin-top:12px;color:var(--coral);font-weight:700">⚠️ ${esc(demoError)}</p>` : ''}
     <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
       <button class="btn small ${demoError ? 'coral' : ''}" data-action="start-demo" ${busy ? 'disabled' : ''}>${busy === 'demo' ? `<span class="spin">◌</span> ${esc(demoStep || t('tryLive.working'))}` : ready ? t('accounts.goArena') : demoError ? t('accounts.retryBtn') : t('accounts.finishSetup')}</button>
@@ -2351,8 +2404,9 @@ function txLogHtml(): string {
     seen.add(entry.hash);
     return true;
   });
+  const visibleRows = showAllTx ? rows : rows.slice(0, 5);
   const entries = rows.length
-    ? rows.map((entry) => `<div class="entry">
+    ? visibleRows.map((entry) => `<div class="entry">
         <span class="${entry.status === 'ok' ? 'ok' : entry.status === 'err' ? 'err' : 'pend'}">${entry.status === 'ok' ? '✓' : entry.status === 'err' ? '✗' : entry.status === 'sim' ? '◇' : '…'}</span>
         <span>${esc(entry.label)}${entry.detail ? ` <span class="muted">— ${esc(entry.detail)}</span>` : ''}</span>
         ${entry.hash ? `<a href="${explorerTxUrl(entry.hash)}" target="_blank" rel="noopener">${esc(entry.hash.slice(0, 16))}… ↗</a>` : ''}
@@ -2362,13 +2416,15 @@ function txLogHtml(): string {
   return `<div class="card"><span class="tag">${t('txlog.tag')}</span>
     <h2>${t('txlog.title')}</h2>
     <p class="sub small">${deployed() ? t('txlog.subLive') : t('txlog.subSim')}</p>
-    <div class="txlog">${entries}</div></div>`;
+    <div class="txlog">${entries}</div>
+    ${rows.length > 5 ? `<button class="more-btn" data-action="toggle-tx">${showAllTx ? t('common.showLess') : t('txlog.showMore')}</button>` : ''}</div>`;
 }
 
 function poolHtml(): string {
   const jurors = jurorAccounts();
-  const cards = (jurors.length ? jurors.map((a) => ({ label: a.label, kind: a.kind, stakeXlm: a.stakeXlm, reputation: a.reputation, registered: a.registered, publicKey: a.publicKey }))
-    : JUROR_SEEDS.map((s) => ({ label: s.label, kind: s.kind, stakeXlm: s.stakeXlm, reputation: 0, registered: false, publicKey: '' })))
+  const allJurors = jurors.length ? jurors.map((a) => ({ label: a.label, kind: a.kind, stakeXlm: a.stakeXlm, reputation: a.reputation, registered: a.registered, publicKey: a.publicKey }))
+    : JUROR_SEEDS.map((s) => ({ label: s.label, kind: s.kind, stakeXlm: s.stakeXlm, reputation: 0, registered: false, publicKey: '' }));
+  const cards = (showAllPool ? allJurors : allJurors.slice(0, 4))
     .map((j) => {
       const seed = JUROR_SEEDS.find((s) => s.label === j.label);
       return `<div class="juror">
@@ -2382,11 +2438,12 @@ function poolHtml(): string {
     }).join('');
   return `<h2 class="section-title" id="pool">${t('pool.title')}</h2>
     <p class="section-sub">${t('pool.sub')}</p>
-    <div class="pool-grid">${cards}</div>`;
+    <div class="pool-grid">${cards}</div>
+    ${allJurors.length > 4 ? `<button class="more-btn" data-action="toggle-pool">${showAllPool ? t('common.showLess') : t('pool.showAll', { n: allJurors.length })}</button>` : ''}`;
 }
 
 function challengesHtml(): string {
-  const rows = state.challenges.map((ch) => `<tr class="clickable ${activeChallenge()?.id === ch.id ? 'active-row' : ''}" data-action="select-challenge" data-id="${ch.id}">
+  const rows = (showAllBoard ? state.challenges : state.challenges.slice(0, 3)).map((ch) => `<tr class="clickable ${activeChallenge()?.id === ch.id ? 'active-row' : ''}" data-action="select-challenge" data-id="${ch.id}">
     <td class="mono">#${ch.id}${ch.example ? `<br/><span class="muted">${t('board.example')}</span>` : ''}</td>
     <td><b>${esc(displayGoal(ch))}</b><br/><span class="small muted">${t('board.paysOnFail', {
       challenger: esc(displayLabel(ch.challengerLabel)), beneficiary: esc(displayLabel(ch.beneficiaryLabel)) })}</span></td>
@@ -2415,35 +2472,26 @@ function challengesHtml(): string {
         <tbody>${rows}</tbody></table></div>
       <div>
         <div class="card" style="margin-bottom:18px"><h3>${t('board.challengers')}</h3>
-          ${board.map((r, i) => `<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:2px dashed #0a0a0f22">
+          ${(showAllBoard ? board : board.slice(0, 3)).map((r, i) => `<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:2px dashed #0a0a0f22">
             <span>${['🥇', '🥈', '🥉'][i] ?? '·'} <b>${esc(displayLabel(r.label))}</b></span>
             <span class="mono small">${t('board.record', { pass: r.pass, fail: r.fail, staked: r.staked })}</span></div>`).join('')}
         </div>
         <div class="card"><h3>${t('board.jurorsByRep')}</h3>
           ${jurorBoard.length
-            ? jurorBoard.map((j) => `<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:2px dashed #0a0a0f22">
+            ? (showAllBoard ? jurorBoard : jurorBoard.slice(0, 3)).map((j) => `<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:2px dashed #0a0a0f22">
                 <span>${j.kind === 1 ? '🤖' : '🧑'} <b>${esc(j.label)}</b></span>
                 <span class="mono small">${t('board.jurorRecord', { rep: j.reputation, bond: j.stakeXlm })}</span></div>`).join('')
             : `<p class="small muted">${t('board.seatJury')}</p>`}
         </div>
       </div>
-    </div>`;
-}
-
-function howHtml(): string {
-  const steps = [1, 2, 3, 4, 5].map((n) => ({
-    n, title: t(`how.${n}.title` as MessageKey), body: t(`how.${n}.body` as MessageKey),
-  }));
-  return `<h2 class="section-title" id="how">${t('how.title')}</h2>
-    <p class="section-sub">${t('how.sub')}</p>
-    <div class="how-grid">${steps.map((step) => `<div class="how"><div class="num">${step.n}</div><h3>${step.title}</h3><p>${step.body}</p></div>`).join('')}</div>`;
+    </div>
+    ${state.challenges.length > 3 || board.length > 3 || jurorBoard.length > 3
+      ? `<button class="more-btn" data-action="toggle-board">${showAllBoard ? t('common.showLess') : t('board.showMore')}</button>` : ''}`;
 }
 
 function render(): void {
   const app = document.getElementById('app');
   if (!app) return;
-  const tickerItems = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => t(`ticker.${n}` as MessageKey));
-  const ticker = [...tickerItems, ...tickerItems].map((item) => `<span>${esc(item)}</span><span class="dot">✦</span>`).join('');
   const langSwitch = `<div class="lang-switch" role="tablist" aria-label="${esc(t('nav.language'))}">
       ${(Object.entries(LOCALES) as [Locale, { label: string }][]).map(([code, locale]) =>
         `<button data-action="lang" data-lang="${code}" class="${getLocale() === code ? 'active' : ''}">${esc(locale.label)}</button>`).join('')}
@@ -2456,49 +2504,37 @@ function render(): void {
     ${deployed()
       ? `<a class="badge live" href="${EXPLORER_CONTRACT_URL}" target="_blank" rel="noopener" title="${esc(t('nav.contractTitle', { id: CONTRACT_ID }))}">${t('nav.contractLive', { id: shortAddr(CONTRACT_ID) })}</a>`
       : `<span class="badge sim">${t('nav.localSim')}</span>`}
-    <a class="badge github" href="${GITHUB_URL}" target="_blank" rel="noopener" title="${esc(t('nav.githubTitle'))}">GitHub ↗</a>
     <div class="spacer"></div>
     <div class="role-switch" role="tablist" aria-label="${esc(t('nav.viewAs'))}">
       <button data-action="role" data-role="challenger" class="${state.role === 'challenger' ? 'active' : ''}">${t('role.challenger')}</button>
       <button data-action="role" data-role="friend" class="${state.role === 'friend' ? 'active' : ''}">${t('role.friend')}</button>
       <button data-action="role" data-role="juror" class="${state.role === 'juror' ? 'active' : ''}">${t('role.juror')}</button>
     </div>
+    ${walletChipHtml()}
     ${langSwitch}
-    <button class="btn lime small" data-action="start-demo" ${busy ? 'disabled' : ''}>${busy === 'demo' ? `<span class="spin">◌</span> ${esc(demoStep || t('tryLive.settingUp'))}` : demoReady() ? t('tryLive.demoReady') : demoError ? t('tryLive.retrySetup') : t('tryLive')}</button>
   </header>
 
   <section class="hero">
-    <div class="sticker s1">${t('hero.stickerPass')}</div>
-    <div class="sticker s2">${t('hero.stickerJury')}</div>
-    <span class="kicker">${t('hero.kicker')}</span>
     <h1>${t('hero.title')}</h1>
-    <p class="lede">${t('hero.lede')}</p>
+    <p class="lede">${t('hero.ledeShort')}</p>
     <div class="hero-cta">
-      <button class="btn coral big" data-action="replay-start">${t('hero.replayBtn')}</button>
-      <button class="btn lime big" data-action="start-demo" ${busy ? 'disabled' : ''}>${busy === 'demo'
+      <button class="btn lime big" data-action="hero-stake" ${busy ? 'disabled' : ''}>${busy === 'demo'
         ? `<span class="spin">◌</span> ${esc(demoStep || t('tryLive.settingUp'))}`
-        : demoReady() ? t('tryLive.ready')
-        : demoError ? t('tryLive.retry')
-        : state.accounts.length ? t('tryLive.finish')
-        : t('tryLive.noWallet')}</button>
-      <a class="btn big" href="#how">${t('hero.howBtn')}</a>
-      <p class="hero-note">${t('hero.note')}</p>
+        : demoReady() || state.accounts.length ? t('hero.stakeBtn') : t('hero.stakeSetupBtn')}</button>
+      <button class="btn big" data-action="replay-start">${t('hero.howReplayBtn')}</button>
     </div>
+    ${demoReady() ? '' : `<p class="hero-note">${t('hero.setupNote')}</p>`}
   </section>
-  <div class="ticker"><div class="track">${ticker}</div></div>
 
   <main id="play">
-    ${deployed()
-      ? `<div class="banner live">${t('banner.live', { contractUrl: EXPLORER_CONTRACT_URL, id: esc(shortAddr(CONTRACT_ID)), githubUrl: GITHUB_URL })}</div>`
-      : `<div class="banner">${t('banner.sim')}</div>`}
-    ${replayHtml()}
+    ${flowHtml()}
     <div class="grid">
       <div>${createCardHtml()}${activeChallengeHtml()}</div>
       <div>${accountsCardHtml()}${txLogHtml()}</div>
     </div>
+    ${replayHtml()}
     ${poolHtml()}
     ${challengesHtml()}
-    ${howHtml()}
   </main>
 
   <footer><div class="inner">
@@ -2523,6 +2559,15 @@ document.addEventListener('click', (ev) => {
         stopReplay();
         await startDemo(); // no-ops to a scroll when already ready; resumes partial setup otherwise
         break;
+      case 'hero-stake':
+        stopReplay();
+        if (demoReady()) document.getElementById('create')?.scrollIntoView({ behavior: 'smooth' });
+        else { await startDemo(); document.getElementById('create')?.scrollIntoView({ behavior: 'smooth' }); }
+        break;
+      case 'toggle-pool': showAllPool = !showAllPool; render(); break;
+      case 'toggle-board': showAllBoard = !showAllBoard; render(); break;
+      case 'toggle-tx': showAllTx = !showAllTx; render(); break;
+      case 'toggle-accounts': showAllAccounts = !showAllAccounts; render(); break;
       case 'replay-start':
         document.getElementById('replay')?.scrollIntoView({ behavior: 'smooth' });
         setReplay(0, true);
@@ -2539,7 +2584,7 @@ document.addEventListener('click', (ev) => {
       case 'role':
         state.role = (target.dataset.role as Role) ?? 'challenger';
         save(); render();
-        if (state.role === 'juror') document.getElementById('arena')?.scrollIntoView({ behavior: 'smooth' });
+        document.getElementById('play')?.scrollIntoView({ behavior: 'smooth' });
         break;
       case 'role-juror':
         state.role = 'juror'; save(); render();

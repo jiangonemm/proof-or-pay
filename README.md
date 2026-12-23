@@ -22,16 +22,16 @@ reference, economic parameters, security assumptions, known limitations,
 test matrix and a reviewer checklist.
 
 **Live demo:** https://jiangonemm.github.io/proof-or-pay/ · **Source:** https://github.com/jiangonemm/proof-or-pay — no wallet
-needed; hit *Start Demo* and the page creates funded testnet accounts and
+needed; hit *Stake it* and the page creates funded testnet accounts and
 walks the full loop (stake → friend accepts → proof photo → objection → blind jury → settle, or the quiet default-pass path) in your browser.
 
 ## Judge Quick Start (30 seconds)
 
 1. **Watch the replay** — open the [live demo](https://jiangonemm.github.io/proof-or-pay/)
-   and hit **▶ 30-second replay**: a step-by-step replay of a real, already
+   and hit **▶ See how it works (30s)**: a step-by-step replay of a real, already
    settled on-chain loop (challenge #1: friend objected, jury ruled 2–1 PASS) with every transaction
    linked to stellar.expert. No wallet, no waiting, cannot fail.
-2. **Or try it live** — hit **Try it live / Start demo** on the same page:
+2. **Or try it live** — hit **▶ Stake it** on the same page:
    the browser creates funded testnet accounts, seeds your own isolated
    jury pool, and you walk stake → friend accepts → proof photo → objection/default-pass → settle yourself. You can also copy an invite link and act as the friend from another device — no wallet, no signup.
    Budget 1–2 minutes; every step shows its tx hash.

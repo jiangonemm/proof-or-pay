@@ -256,3 +256,35 @@ footer a{color:var(--lime)}
 .lang-switch button{border:0;background:transparent;padding:8px 14px;font-weight:700;font-size:.8rem}
 .lang-switch button.active{background:var(--ink);color:var(--lime)}
 @media(max-width:640px){.lang-switch button{padding:6px 10px;font-size:.7rem}}
+
+/* ---------- v3 layout: wallet chip, flow bar, chapters, show-more ---------- */
+.wallet-chip{font-family:var(--font-mono);font-size:.72rem;font-weight:700;border:var(--line);
+  border-radius:999px;padding:7px 13px;background:var(--lime);color:var(--ink);text-decoration:none;
+  box-shadow:var(--shadow-sm);white-space:nowrap}
+a.wallet-chip:hover{transform:translate(-1px,-1px);box-shadow:5px 5px 0 var(--ink)}
+.wallet-chip.off{background:#fff}
+.hero{padding:38px 20px 6px}
+.hero h1{font-size:clamp(2.2rem,6vw,4.2rem);margin:6px 0 10px}
+.hero-cta{margin-top:20px}
+.hero-note{margin-top:14px;max-width:640px}
+main{padding-top:22px}
+.flow-bar{background:var(--card);border:var(--line);box-shadow:var(--shadow);padding:16px 20px;margin-bottom:26px}
+.flow-steps{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-weight:700;font-size:.85rem}
+.flow-step{opacity:.45}
+.flow-step.now{opacity:1;background:var(--lime);border:2px solid var(--ink);padding:2px 10px}
+.flow-step.done{opacity:1}
+.flow-track{height:10px;border:var(--line);background:#fff;margin:12px 0}
+.flow-track div{height:100%;background:var(--coral);transition:width .35s}
+.role-guide{line-height:1.55}
+.chapters{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 16px}
+.chapter{border:2px solid var(--ink);background:#fff;padding:6px 12px;font-weight:700;font-size:.8rem;box-shadow:3px 3px 0 var(--ink)}
+.chapter.now{background:var(--lime)}
+.rule-lines{margin:16px 0 0 20px;line-height:1.6;font-weight:500}
+.more-btn{display:block;margin:14px auto 4px;border:2px solid var(--ink);background:#fff;
+  padding:8px 18px;font-weight:800;box-shadow:3px 3px 0 var(--ink)}
+.more-btn:hover{background:var(--lime)}
+@media(max-width:640px){
+  .wallet-chip{font-size:.62rem;padding:5px 9px}
+  .flow-steps{font-size:.72rem}
+  .hero{padding-top:24px}
+}
