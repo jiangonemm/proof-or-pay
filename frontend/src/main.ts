@@ -1,7 +1,7 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
 import {
-  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError,
+  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed,
 } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
@@ -2029,6 +2029,12 @@ function fmtWindow(secs: number): string {
   return t('time.seconds', { n: secs });
 }
 
+/** While a proof is being confirmed the proof clock stops at 0:00 instead of
+ *  reading "expired": the chain has not said so (see proofDeadlineMissed). */
+function proofClockLeft(msLeft: number): number {
+  return busy === 'proof' ? Math.max(msLeft, 1) : msLeft;
+}
+
 /** The proof clock only exists between acceptance and proof. */
 function deadlineHtml(ch: Challenge): string {
   if (isTerminal(ch.status)) return t('time.done');
@@ -2036,8 +2042,8 @@ function deadlineHtml(ch: Challenge): string {
     ? t('time.startsWhenAcceptedFor', { window: fmtWindow(ch.durationSecs) })
     : t('time.startsWhenAccepted');
   if (ch.status !== 6) return t('time.proofIn');
-  const left = ch.deadline - chainNowMs();
-  return `<span class="countdown ${left <= 0 ? 'urgent' : ''}" data-countdown="${ch.deadline}">${fmtCountdown(left)}</span>`;
+  const left = proofClockLeft(ch.deadline - chainNowMs());
+  return `<span class="countdown ${left <= 0 ? 'urgent' : ''}" data-countdown="${ch.deadline}" data-proof-clock>${fmtCountdown(left)}</span>`;
 }
 
 function jurorCardHtml(ch: Challenge, key: string): string {
@@ -2220,7 +2226,8 @@ function activeChallengeHtml(): string {
         : state.role === 'juror' ? t('arena.emptyJuror') : t('arena.createToEnter')}</div>${guide}</div>`;
   }
   const now = chainNowMs();
-  const expired = now > ch.deadline;
+  // a proof sent just before 0:00 may still be confirming: not expired until the chain answers
+  const expired = now > ch.deadline && !(ch.status === 6 && busy === 'proof');
   const mine = Boolean(accountByKey(ch.challenger)); // this device can act as the challenger
   const watcher = watching(ch);
   const committed = ch.jury.filter((k) => ch.votes[k]?.commitHash && !ch.votes[k]?.pending).length;
@@ -2642,9 +2649,26 @@ function render(): void {
     ${t('footer.line2', { contractUrl: EXPLORER_CONTRACT_URL, githubUrl: GITHUB_URL })}<br/>
     ${t('footer.line3')}
   </div></footer>`;
-  const presetRow = app.querySelector('.preset-row');
-  if (presetRow && presetScroll) presetRow.scrollLeft = presetScroll;
+  const presetRow = app.querySelector<HTMLElement>('.preset-row');
+  if (presetRow) {
+    if (presetScroll) presetRow.scrollLeft = presetScroll;
+    syncPresetEdges(presetRow);
+  }
 }
+
+/** Phones: the preset row fades on whichever side still has presets to swipe to. */
+function syncPresetEdges(row: HTMLElement): void {
+  // "at the end" = the last preset is fully in view (the row snaps to presets,
+  // so it never reaches its own scroll end)
+  const last = row.lastElementChild;
+  row.classList.toggle('scrolled', row.scrollLeft > 4);
+  row.classList.toggle('at-end', !last || last.getBoundingClientRect().right <= row.getBoundingClientRect().right + 1);
+}
+// scroll events do not bubble, and render() replaces the row: listen in the capture phase
+document.addEventListener('scroll', (ev) => {
+  const el = ev.target;
+  if (el instanceof HTMLElement && el.classList.contains('preset-row')) syncPresetEdges(el);
+}, true);
 
 // ---------------------------------------------------------------------------
 // Events (delegation — survives re-renders)
@@ -2851,8 +2875,9 @@ window.setInterval(() => {
   document.querySelectorAll<HTMLElement>('[data-countdown]').forEach((el) => {
     const deadline = Number(el.dataset.countdown);
     if (el.textContent !== t('time.done') && el.textContent !== '—') {
-      el.textContent = fmtCountdown(deadline - now);
-      el.classList.toggle('urgent', deadline - now <= 0);
+      const left = el.dataset.proofClock !== undefined ? proofClockLeft(deadline - now) : deadline - now;
+      el.textContent = fmtCountdown(left);
+      el.classList.toggle('urgent', left <= 0);
     }
   });
   const ch = activeChallenge();
@@ -2861,7 +2886,7 @@ window.setInterval(() => {
   // proof deadline -> settle payout; vote deadline -> settle with revealed
   // votes. A decided verdict needs no clock: it settles immediately.
   const crossings: [boolean, string, string][] = [
-    [ch.status === 6 && now > ch.deadline, `${ch.id}:proof`, t('sync.proofDeadline')],
+    [proofDeadlineMissed(ch.status, now, ch.deadline, busy === 'proof'), `${ch.id}:proof`, t('sync.proofDeadline')],
     [ch.status === 1 && Boolean(ch.objectionDeadline && now > ch.objectionDeadline), `${ch.id}:objection`, t('sync.objectionClosed')],
     [ch.status === 0 && Boolean(ch.acceptDeadline && now > ch.acceptDeadline), `${ch.id}:accept`, t('sync.acceptClosed')],
     [ch.status === 2 && Boolean(ch.voteDeadline && now > ch.voteDeadline), `${ch.id}:vote`, t('sync.voteDeadline')],

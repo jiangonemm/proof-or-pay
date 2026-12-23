@@ -186,6 +186,17 @@ export function feeCapError(stake: number, fee: number): 'aboveStake' | 'aboveMa
   return null;
 }
 
+/**
+ * Has an active challenge (status 6) missed its proof deadline, as far as the
+ * page may say so? The page clock reaches the deadline while a proof sent just
+ * before it can still be on its way to the ledger. While that send is in
+ * flight the chain's answer decides: the page must not announce a payout and
+ * then report the proof as submitted seconds later.
+ */
+export function proofDeadlineMissed(status: number, nowMs: number, deadlineMs: number, proofInFlight: boolean): boolean {
+  return status === 6 && nowMs > deadlineMs && !proofInFlight;
+}
+
 /** Seconds the device clock may differ from chain time before we warn. */
 export const CLOCK_SKEW_WARN_SECS = 60;
 

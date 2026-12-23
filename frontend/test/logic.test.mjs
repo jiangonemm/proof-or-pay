@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
   INCLUSION_FEE_BIDS, inclusionFeeBid, inviteMatchesContract, isBadSequenceError, isInsufficientFeeError, pendingCreateRecoveryState,
+  proofDeadlineMissed,
   sanitizeInvite, setVoteSelection, settlementKind,
 } from '../src/logic.ts';
 
@@ -143,4 +144,20 @@ test('busy network: a refused fee bid is recognised and the next bid is higher',
   assert.ok(Number(inclusionFeeBid(99)) <= 20_000_000);
   assert.equal(inclusionFeeBid(-3), inclusionFeeBid(0));
   assert.equal(inclusionFeeBid(Number.NaN), inclusionFeeBid(0));
+});
+
+test('proof deadline: a proof still on its way is not called missed when the page clock reaches zero', () => {
+  const deadline = 1_800_000_000_000;
+  // before the deadline nothing is missed
+  assert.equal(proofDeadlineMissed(6, deadline - 1_000, deadline, false), false);
+  // past the deadline with nothing sent: missed, the stake pays out
+  assert.equal(proofDeadlineMissed(6, deadline + 1_000, deadline, false), true);
+  // past the deadline on the page clock, proof sent a moment earlier and not
+  // confirmed yet: the chain decides, the page says nothing until it answers
+  assert.equal(proofDeadlineMissed(6, deadline + 1_000, deadline, true), false);
+  assert.equal(proofDeadlineMissed(6, deadline + 60_000, deadline, true), false);
+  // any other status has no proof deadline to miss
+  for (const status of [0, 1, 2, 3, 4, 5, 7]) {
+    assert.equal(proofDeadlineMissed(status, deadline + 1_000, deadline, false), false);
+  }
 });
