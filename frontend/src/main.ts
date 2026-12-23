@@ -362,6 +362,11 @@ function demoReady(): boolean {
 }
 
 /** Map a raw chain/network error to something a human can act on. Raw detail goes to the tx log. */
+/** Dates and times follow the page language, not the device language. */
+function dateLocaleTag(): string {
+  return getLocale() === 'zh' ? 'zh-CN' : 'en-US';
+}
+
 function humanizeError(e: unknown, action: string): string {
   if (e instanceof IdemPendingError) return e.message;
   const raw = String(e).toLowerCase();
@@ -1423,7 +1428,7 @@ function generateDemoPhoto(ch: Challenge): string {
   ctx.font = 'bold 96px monospace';
   ctx.fillText(ch.code, 320, 304);
   ctx.font = '26px sans-serif';
-  ctx.fillText(new Date().toLocaleString(), 320, 384);
+  ctx.fillText(new Date().toLocaleString(dateLocaleTag()), 320, 384);
   ctx.fillText(t('proof.cardFooter'), 320, 424);
   return canvas.toDataURL('image/jpeg', 0.55);
 }
@@ -2467,7 +2472,7 @@ function txLogHtml(): string {
         <span class="${entry.status === 'ok' ? 'ok' : entry.status === 'err' ? 'err' : 'pend'}">${entry.status === 'ok' ? '✓' : entry.status === 'err' ? '✗' : entry.status === 'sim' ? '◇' : '…'}</span>
         <span>${esc(entry.label)}${entry.detail ? ` <span class="muted">— ${esc(entry.detail)}</span>` : ''}</span>
         ${entry.hash ? `<a href="${explorerTxUrl(entry.hash)}" target="_blank" rel="noopener">${esc(entry.hash.slice(0, 16))}… ↗</a>` : ''}
-        <span class="muted">${new Date(entry.time).toLocaleTimeString(getLocale() === 'zh' ? 'zh-CN' : 'en-US')}</span>
+        <span class="muted">${new Date(entry.time).toLocaleTimeString(dateLocaleTag())}</span>
       </div>`).join('')
     : `<div class="empty">${t('txlog.empty')}</div>`;
   return `<div class="card"><span class="tag">${t('txlog.tag')}</span>
