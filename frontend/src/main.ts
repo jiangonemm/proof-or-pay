@@ -18,11 +18,15 @@ import {
   hexToBytes,
   bytesToHex,
   isValidAddress,
+  nativeBalance,
   readContract,
+  readJuryVotes,
   sha256Hex,
   sleep,
   stroopsToXlm,
   xlmToStroops,
+  type InvokeOptions,
+  type JuryVotes,
 } from './stellar';
 
 /* =========================================================================
@@ -115,6 +119,8 @@ interface Challenge {
   voteDeadline?: number | null; // ms epoch; settle unlocks after this even if not all revealed
   appealWindowSecs?: number;
   appealDeadline?: number | null; // ms epoch; loser may appeal until then, settle unlocks after
+  votesSynced?: boolean; // votes below were read back from the chain
+  durationSecs?: number; // proof time; the clock starts when the friend accepts
   appealFeeXlm?: number; // fee paid by appellant into round-2 reward pool
   proofPhoto?: string; // data URL of the proof photo (browser-stored; hash anchored on-chain)
   objectionWindowSecs?: number;
@@ -242,11 +248,26 @@ function save(): void {
 
 const esc = (s: string): string =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+/** Photos arrive through invite links, so only ever render a real inline image. */
+const safePhoto = (src: unknown): string =>
+  typeof src === 'string' && /^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(src) ? src : '';
+/** http(s) links only: a proof link is typed by the other side. */
+function safeHttpUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
+  } catch { return ''; }
+}
 const shortAddr = (a: string): string => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 const challengerAccount = (): Account | undefined => state.accounts.find((a) => a.role === 'challenger');
 const friendAccount = (): Account | undefined => state.accounts.find((a) => a.role === 'friend');
 const jurorAccounts = (): Account[] => state.accounts.filter((a) => a.role === 'juror');
 const accountByKey = (pk: string): Account | undefined => state.accounts.find((a) => a.publicKey === pk);
+/** Any account that exists on-chain: enough to read, or to send the permissionless settle. */
+const fundedAccount = (): Account | undefined => state.accounts.find((a) => a.funded) ?? state.accounts[0];
+/** Friend's side of the table: this device can't act as the challenger, or the viewer switched to Friend. */
+const watching = (ch: Challenge): boolean => !ch.example && (
+  !accountByKey(ch.challenger) || (state.role === 'friend' && Boolean(accountByKey(ch.beneficiary))));
 const labelFor = (pk: string): string => accountByKey(pk)?.label ?? shortAddr(pk);
 const activeChallenge = (): Challenge | undefined =>
   state.challenges.find((c) => c.id === state.activeChallengeId) ??
@@ -362,7 +383,7 @@ interface IdemSpec<T> {
   prepareMeta?: () => Promise<Record<string, string | number>>;
   /** Ask contract state whether this op already landed. Throw = couldn't tell (blocks resend). */
   checkOnChain?: (rec: IdemRecord) => Promise<ChainCheck>;
-  send: (opts: { onHash: (hash: string) => void }) => Promise<{ hash: string; returnValue: unknown }>;
+  send: (opts: InvokeOptions) => Promise<{ hash: string; returnValue: unknown }>;
   simulate: () => T;
 }
 
@@ -481,6 +502,7 @@ async function runIdempotentTx<T>(spec: IdemSpec<T>): Promise<IdemResult<T>> {
     logTx({ label: spec.label, status: 'sim', detail: 'local simulation (contract not deployed yet)' });
     return { value, recovered: false };
   }
+  writeEpoch++;
   state.idem = state.idem ?? [];
 
   const existing = activeIdemRecord(spec.op, spec.target, spec.fingerprint);
@@ -503,8 +525,14 @@ async function runIdempotentTx<T>(spec: IdemSpec<T>): Promise<IdemResult<T>> {
   }
 
   let meta = spec.meta;
-  if (!meta && spec.prepareMeta) {
-    try { meta = await spec.prepareMeta(); } catch { meta = undefined; }
+  if (spec.prepareMeta) {
+    // Without this snapshot a later retry can't tell a new on-chain result
+    // from an older identical one, so don't send at all if it can't be taken.
+    try {
+      meta = { ...meta, ...(await spec.prepareMeta()) };
+    } catch (e) {
+      throw new InvokeError('pre-send', `${spec.op} was not submitted: network error reading the chain first: ${String(e)}`);
+    }
   }
   const rec: IdemRecord = {
     key: crypto.randomUUID(),
@@ -524,6 +552,16 @@ async function runIdempotentTx<T>(spec: IdemSpec<T>): Promise<IdemResult<T>> {
         save();
         logTx({ label: spec.label, hash: h, status: 'pend', detail: 'submitted — waiting for confirmation' });
       },
+      onRetry: (failed, attempt) => {
+        rec.hash = undefined; // that attempt is dead; its hash must not vouch for the next one
+        rec.createdAt = rec.updatedAt = Date.now();
+        save();
+        logTx({
+          label: spec.label, hash: failed.hash, status: 'err',
+          detail: `attempt ${attempt} had no effect (usually someone else’s transaction landed first) — retrying automatically`,
+        });
+        toast('⏳ Someone else got in at the same moment — retrying automatically. No stake has been taken.');
+      },
     });
     rec.status = 'confirmed';
     rec.hash = hash;
@@ -532,7 +570,7 @@ async function runIdempotentTx<T>(spec: IdemSpec<T>): Promise<IdemResult<T>> {
     logTx({ label: spec.label, hash, status: 'ok' });
     return { hash, value: returnValue, recovered: false, idemKey: rec.key };
   } catch (e) {
-    if (e instanceof InvokeError && e.hash && !rec.hash) rec.hash = e.hash;
+    if (e instanceof InvokeError && e.hash) rec.hash = e.hash;
     rec.status = e instanceof InvokeError && !e.ambiguous ? 'failed' : 'unknown';
     rec.updatedAt = Date.now();
     save();
@@ -561,14 +599,47 @@ async function runIdempotentTx<T>(spec: IdemSpec<T>): Promise<IdemResult<T>> {
   }
 }
 
-/** Pull a challenge back from chain and merge it into local state. */
-async function refreshFromChain(ch: Challenge): Promise<boolean> {
+/** Bumped at every write, so a slow background read can tell it is out of date. */
+let writeEpoch = 0;
+
+/**
+ * Merge the on-chain votes into ch.votes, so votes cast on another device show
+ * up here too. Salts never leave the device that committed: a vote committed
+ * elsewhere is visible here but can only be revealed there.
+ */
+function mergeVotes(ch: Challenge, chainVotes: JuryVotes): void {
+  for (const juror of ch.jury) {
+    const commitHash = chainVotes.commits[juror];
+    if (!commitHash) continue;
+    let vote = ch.votes[juror];
+    if (vote?.commitHash === commitHash) vote.pending = false;
+    else if (vote?.saltHex && !vote.pending) continue; // a confirmed vote can't change: that read was stale, keep the salt
+    else vote = ch.votes[juror] = { commitHash };
+    if (juror in chainVotes.reveals) {
+      vote.revealed = true;
+      vote.vote = chainVotes.reveals[juror];
+    }
+  }
+  ch.votesSynced = true;
+}
+
+/**
+ * Pull a challenge back from chain and merge it into local state. A background
+ * refresh backs off when the user started an action while it was reading.
+ */
+async function refreshFromChain(ch: Challenge, background = false): Promise<boolean> {
   if (!deployed()) return false;
-  const source = challengerAccount()?.publicKey ?? friendAccount()?.publicKey ?? state.accounts[0]?.publicKey;
+  const source = fundedAccount()?.publicKey;
   if (!source) return false;
+  const epoch = writeEpoch;
   try {
     const raw = (await chain.getChallenge(source, ch.id)) as Record<string, unknown>;
     if (!raw || typeof raw !== 'object') return false;
+    const chainVotes = Array.isArray(raw.jury) && raw.jury.length
+      ? await readJuryVotes(ch.id).catch(() => undefined) : undefined;
+    // A read that started before a write finished describes the past.
+    if (background && (busy || epoch !== writeEpoch)) return false;
+    if (Number(raw.round ?? ch.round) < ch.round) return false; // rounds never go back: a lagging node answered
     const num = (v: unknown, fallback: number): number =>
       v === undefined || v === null ? fallback : Number(v as bigint);
     ch.goal = String(raw.goal ?? ch.goal);
@@ -578,7 +649,14 @@ async function refreshFromChain(ch: Challenge): Promise<boolean> {
     if (raw.code) ch.code = String(raw.code);
     ch.status = num(raw.status, ch.status);
     ch.outcome = num(raw.outcome, ch.outcome);
-    ch.round = num(raw.round, ch.round);
+    const round = num(raw.round, ch.round);
+    if (round !== ch.round) { // an appeal draws a new jury and empties the ballot box
+      ch.round = round;
+      ch.votes = {};
+      ch.votesSynced = false;
+      ch.appealDeadline = null;
+    }
+    if (raw.duration_secs) ch.durationSecs = num(raw.duration_secs, 0);
     if (raw.proof_uri) ch.proofUri = String(raw.proof_uri);
     // scValToNative may return Buffer/Uint8Array/plain array depending on
     // realm — accept any byte-like value, else fall back to the hash
@@ -593,6 +671,11 @@ async function refreshFromChain(ch: Challenge): Promise<boolean> {
       ch.proofHash = ch.proofUri.slice('pop-photo://sha256/'.length);
     }
     if (Array.isArray(raw.jury) && raw.jury.length) ch.jury = raw.jury.map(String);
+    if (ch.jury.length) {
+      if (ch.id === state.activeChallengeId && !ch.jury.includes(state.actingJuror)) state.actingJuror = ch.jury[0];
+      if (chainVotes) mergeVotes(ch, chainVotes);
+      else ch.votesSynced = false; // the next poll tries again
+    }
     if (raw.beneficiary) ch.beneficiary = String(raw.beneficiary);
     if (raw.pool_id !== undefined && raw.pool_id !== null) ch.poolId = String(raw.pool_id);
     if (raw.vote_window_secs) ch.voteWindowSecs = num(raw.vote_window_secs, ch.voteWindowSecs ?? VOTE_WINDOW_SECS);
@@ -674,9 +757,10 @@ async function startDemo(): Promise<void> {
     }
 
     // Fund all accounts in parallel; progress is counted as each one lands.
-    const total = state.accounts.length;
-    let fundedCount = state.accounts.filter((a) => a.funded).length;
-    const toFund = state.accounts.filter((a) => !a.funded);
+    const own = state.accounts;
+    const total = own.length;
+    let fundedCount = own.filter((a) => a.funded).length;
+    const toFund = own.filter((a) => !a.funded);
     if (toFund.length) {
       demoStep = `Funding ${fundedCount}/${total} accounts via Friendbot…`;
       render();
@@ -695,7 +779,7 @@ async function startDemo(): Promise<void> {
         render();
       }));
     }
-    const unfunded = state.accounts.filter((a) => !a.funded);
+    const unfunded = own.filter((a) => !a.funded);
     if (unfunded.length) {
       demoStep = '';
       demoError = `Friendbot couldn't fund ${unfunded.length} of ${total} accounts (${unfunded.map((a) => a.label).join(', ')}). ` +
@@ -832,6 +916,16 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
   busy = 'create';
   render();
   try {
+    const target = `challenger:${me.publicKey}`;
+    const fingerprint = `goal=${goal} stake=${stake} fee=${fee} beneficiary=${beneficiary} pool=${state.poolId}`;
+    // An earlier attempt may already have locked the money: let the retry find it instead.
+    const retrying = Boolean(activeIdemRecord('create_challenge', target, fingerprint));
+    const balance = deployed() && !retrying ? await nativeBalance(me.publicKey) : null;
+    const spendable = balance === null ? Infinity : Math.max(0, Math.floor(balance - 3)); // account reserve + network fees
+    if (stake + fee > spendable) {
+      toast(`Not enough XLM: stake + deposit is ${stake + fee}, but this account can lock about ${spendable}. Lower the stake and try again.`, true);
+      return false;
+    }
     // Idempotency: create_challenge has NO on-chain replay guard — a blind
     // retry after an ambiguous failure locks stake+fee a second time. The
     // record stores a challenge_count baseline; a retry scans challenges
@@ -839,13 +933,9 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
     // and syncs that one instead of re-sending.
     const res = await runIdempotentTx({
       op: 'create_challenge',
-      target: `challenger:${me.publicKey}`,
-      fingerprint: `goal=${goal} stake=${stake} fee=${fee} beneficiary=${beneficiary} pool=${state.poolId}`,
+      target,
+      fingerprint,
       label: `create_challenge(“${goal.slice(0, 42)}”, pool #${state.poolId}, stake ${stake} XLM, fee ${fee} XLM)`,
-      meta: {
-        goal, beneficiary, poolId: state.poolId ?? '',
-        stakeStroops: xlmToStroops(stake).toString(), feeStroops: xlmToStroops(fee).toString(),
-      },
       prepareMeta: async () => {
         const baseline = Number(await chain.challengeCount(me.publicKey) as bigint);
         return {
@@ -912,9 +1002,11 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
       appealWindowSecs: APPEAL_WINDOW_SECS, appealDeadline: null,
       objectionWindowSecs: OBJECTION_WINDOW_SECS, objectionDeadline: null,
       acceptDeadline: Date.now() + ACCEPT_WINDOW_SECS * 1000,
+      durationSecs,
     };
     state.challenges.unshift(ch);
     state.activeChallengeId = id;
+    state.role = 'challenger'; // someone who came in as a friend is now making their own promise
     form.proofCaption = ''; // never carry a previous challenge's code into the next proof
     form.proofUri = '';
     pendingPhoto = ''; pendingPhotoFor = null;
@@ -927,7 +1019,9 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
     return true;
   } catch (e) {
     logTx({ label: 'create_challenge', status: 'err', detail: String(e) });
-    toast(humanizeError(e, 'Creating the challenge'), true);
+    toast(e instanceof InvokeError && e.code === 'onchain-failed'
+      ? 'Too many people are creating a challenge right now. No stake was taken — wait a few seconds and hit Lock my stake again.'
+      : humanizeError(e, 'Creating the challenge'), true);
     return false;
   } finally {
     busy = '';
@@ -947,6 +1041,7 @@ async function submitProof(ch: Challenge): Promise<void> {
   const photo = pendingPhotoFor === ch.id ? pendingPhoto : '';
   const link = form.proofUri.trim();
   if (!photo && !link) { toast('Add a proof photo first (upload one, or generate a demo proof card) — or paste a proof link.', true); return; }
+  if (!photo && !safeHttpUrl(link)) { toast('That proof link can’t be opened — paste the full address, starting with https://', true); return; }
   busy = 'proof';
   render();
   try {
@@ -979,7 +1074,7 @@ async function submitProof(ch: Challenge): Promise<void> {
     save();
     await refreshFromChain(ch); // recovered: chain's proof_uri/hash win
     markIdemSynced(res.idemKey);
-    toast(`Proof in — it passes by default. Your friend has ${fmtWindow(ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS)} to object, or you get everything back.`);
+    toast(`Proof in. Friend on another device? Send them the updated link now — they have ${fmtWindow(ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS)} to look and object.`);
   } catch (e) {
     logTx({ label: 'submit_proof', status: 'err', detail: String(e) });
     toast(humanizeError(e, 'Submitting proof'), true);
@@ -1105,6 +1200,7 @@ function inviteLink(ch: Challenge): string {
     poolId: ch.poolId ?? state.poolId, goal: ch.goal,
     challengerLabel: ch.challengerLabel, proofPhoto: ch.proofPhoto ?? '',
     proofText: ch.proofText ?? '',
+    hasProof: Boolean(ch.proofHash) && !/^0+$/.test(ch.proofHash),
   };
   if (exportSecret && beneficiaryAccount) {
     payload.secret = beneficiaryAccount.secret;
@@ -1121,7 +1217,7 @@ async function copyInvite(ch: Challenge): Promise<void> {
   const link = inviteLink(ch);
   try {
     await navigator.clipboard.writeText(link);
-    toast('Invite link copied — send it to your friend. They open it, no wallet, and accept or object.');
+    toast('Link copied — send it to your friend. They open it, no wallet needed.');
   } catch {
     toast('Copy failed — the link is shown under the challenge, copy it manually.', true);
   }
@@ -1171,7 +1267,8 @@ async function importInvite(): Promise<boolean> {
     let ch = state.challenges.find((c) => c.id === clean.cid && !c.example);
     if (!ch) {
       ch = {
-        id: clean.cid, challenger, challengerLabel: clean.challengerLabel,
+        id: clean.cid, challenger, // the link says "You", which is the sender
+        challengerLabel: clean.challengerLabel === 'You' ? 'Your friend' : clean.challengerLabel,
         beneficiary, beneficiaryLabel: accountByKey(beneficiary) ? 'You (the friend)' : clean.label,
         goal: clean.goal, stakeXlm: 0, feeXlm: 0, deadline: 0,
         code: '', status: 0, proofHash: '', proofUri: '', jury: [], round: 1, outcome: 0,
@@ -1199,6 +1296,8 @@ async function importInvite(): Promise<boolean> {
         } catch { /* skip malformed juror entry */ }
       }
     }
+    // An empty caption is still evidence that the proof travelled with the link.
+    if (ch.proofText === undefined && (p.hasProof || clean.proofPhoto || clean.proofText)) ch.proofText = clean.proofText;
     state.activeChallengeId = ch.id;
     if (accountByKey(beneficiary)) state.role = 'friend';
     save();
@@ -1321,7 +1420,7 @@ async function revealVote(ch: Challenge, jurorKey: string): Promise<void> {
   const juror = accountByKey(jurorKey);
   const rec = ch.votes[jurorKey];
   if (!juror || !rec || rec.vote === undefined || !rec.saltHex) {
-    toast('No local commit record for that juror (salt lives in this browser).', true);
+    toast('That juror voted on another device, so only that device can reveal the vote.', true);
     return;
   }
   const res = await runIdempotentTx({
@@ -1377,9 +1476,9 @@ function loserAccount(ch: Challenge): Account | undefined {
 async function settle(ch: Challenge): Promise<void> {
   if (busy) return;
   // Contract settle() is permissionless — anyone may trigger the payout.
-  // Sign with whichever demo account this device holds, so the friend's
+  // Sign with any funded account this device holds, so the friend's
   // device (no challenger account) can settle too (round-3 review P0-2).
-  const me = challengerAccount() ?? friendAccount() ?? state.accounts[0];
+  const me = fundedAccount();
   if (!me) { toast('No demo account in this browser to settle with — open the invite link or start the demo.', true); return; }
   if (isTerminal(ch.status)) { toast('Already settled on-chain.'); return; }
   busy = 'settle';
@@ -1523,12 +1622,23 @@ async function appeal(ch: Challenge): Promise<void> {
   }
 }
 
+/** Proof was submitted as a photo (only its hash is on-chain), not as a link. */
+const isPhotoProof = (ch: Challenge): boolean => ch.proofUri.startsWith('pop-photo://');
+/** Photo and caption travel in the invite link, so a friend's device may only have the hash. */
+const hasEvidence = (ch: Challenge): boolean =>
+  ch.proofText !== undefined && (!isPhotoProof(ch) || Boolean(safePhoto(ch.proofPhoto)));
+
 /** Demo autopilot: remaining jurors commit. The AI juror is rule-based (see below). */
 async function autoCommit(ch: Challenge): Promise<void> {
   if (busy) return;
+  if (!hasEvidence(ch)) {
+    toast('The proof isn’t on this device, so its jurors can’t judge it. Open the updated invite link first.', true);
+    return;
+  }
   busy = 'autocommit';
   render();
   try {
+    await refreshFromChain(ch); // skip jurors who already voted on another device
     for (const key of ch.jury) {
       if (ch.votes[key]?.commitHash && !ch.votes[key]?.pending) continue;
       const juror = accountByKey(key);
@@ -1572,7 +1682,7 @@ async function autoReveal(ch: Challenge): Promise<void> {
   render();
   try {
     for (const key of ch.jury) {
-      if (ch.votes[key]?.commitHash && !ch.votes[key]?.revealed) {
+      if (ch.votes[key]?.saltHex && !ch.votes[key]?.revealed) {
         await revealVote(ch, key);
         render();
         await sleep(250);
@@ -1770,10 +1880,20 @@ function fmtCountdown(msLeft: number): string {
 }
 
 function fmtWindow(secs: number): string {
+  if (secs >= 172800) return `${Math.round(secs / 86400)} days`;
   if (secs >= 86400) return `${Math.round(secs / 3600)} hours`;
   if (secs >= 3600) return `${Math.round(secs / 360) / 10} hours`;
   if (secs >= 60) return `${Math.round(secs / 60)} minutes`;
   return `${secs} seconds`;
+}
+
+/** The proof clock only exists between acceptance and proof. */
+function deadlineHtml(ch: Challenge): string {
+  if (isTerminal(ch.status)) return 'done';
+  if (ch.status === 0) return `starts when accepted${ch.durationSecs ? ` (${fmtWindow(ch.durationSecs)})` : ''}`;
+  if (ch.status !== 6) return 'proof is in';
+  const left = ch.deadline - Date.now();
+  return `<span class="countdown ${left <= 0 ? 'urgent' : ''}" data-countdown="${ch.deadline}">${fmtCountdown(left)}</span>`;
 }
 
 function stepperHtml(ch: Challenge | undefined): string {
@@ -1823,6 +1943,8 @@ function jurorCardHtml(ch: Challenge, key: string): string {
   </div>`;
 }
 
+const fmtNum = (n: number): string => (Math.round(n * 100) / 100).toString();
+
 function moneyFlowHtml(ch: Challenge): string {
   // Mirror the contract's settle_decided math exactly: reward pool =
   // verification fee + 5% slashes (minority + non-revealing jurors)
@@ -1833,7 +1955,10 @@ function moneyFlowHtml(ch: Challenge): string {
     return rec?.revealed && ((rec.vote && ch.outcome === 1) || (!rec.vote && ch.outcome === 2));
   });
   const revealedCount = ch.jury.filter((k) => ch.votes[k]?.revealed).length;
-  const slashTotal = ch.jury
+  const votesKnown = Boolean(ch.votesSynced) || !deployed();
+  // Exact juror amounts also need every juror's bond, which only their own demo knows.
+  const splitKnown = votesKnown && ch.jury.length > 0 && ch.jury.every((k) => accountByKey(k));
+  const slashTotal = !splitKnown ? 0 : ch.jury
     .filter((k) => !majorityKeys.includes(k))
     .reduce((sum, k) => sum + (accountByKey(k)?.stakeXlm ?? 0) * 0.05, 0);
   const appealFee = ch.round >= 2 ? (ch.appealFeeXlm ?? ch.feeXlm) : 0;
@@ -1844,16 +1969,16 @@ function moneyFlowHtml(ch: Challenge): string {
     challenger: ch.challenger, beneficiary: ch.beneficiary,
   });
   const loserDeposit = ch.feeXlm + (appealInPool ? appealFee : 0);
+  const appealNote = ch.round >= 2 && !appealInPool ? ` The appeal succeeded, so its ${fmtNum(appealFee)} XLM deposit was refunded.` : '';
   const rewardPool = loserDeposit + slashTotal;
-  const fmt = (n: number) => (Math.round(n * 100) / 100).toString();
+  const fmt = fmtNum;
   const perJuror = majorityKeys.length ? rewardPool / majorityKeys.length : 0;
   const breakdown = [
     `${fmt(ch.feeXlm)} loser’s fee deposit`,
     slashTotal ? `${fmt(slashTotal)} slashed bonds` : '',
     appealInPool ? `${fmt(appealFee)} appeal deposit` : '',
   ].filter(Boolean).join(' + ');
-  const votesFullyKnown = ch.jury.length > 0 && revealedCount === ch.jury.length;
-  const feeNode = votesFullyKnown && majorityKeys.length
+  const feeNode = splitKnown && majorityKeys.length
     ? `<div class="node"><div class="who">Juror reward pool (${breakdown}) — majority jurors only (${majorityKeys.length})</div><div class="amt">${fmt(perJuror)} XLM each</div></div>`
     : ch.jury.length
       ? `<div class="node"><div class="who">Juror reward pool — loser’s deposit${appealInPool ? ' + appeal deposit' : ''} + minority slashes, split among majority jurors</div><div class="amt">paid on-chain</div></div>`
@@ -1872,12 +1997,22 @@ function moneyFlowHtml(ch: Challenge): string {
   if (kind === 'declined') {
     return `<div class="verdict pass">↩️ Declined — refunded</div>
       <div class="flow"><div class="node" style="background:var(--lime)"><div class="who">Back to ${esc(ch.challengerLabel)} (stake + fee deposit)</div><div class="amt">+${fmt(ch.stakeXlm + ch.feeXlm)} XLM</div></div></div>
-      <p class="small muted">Your friend never agreed to watch, so the challenge never took effect and everything was refunded.</p>`;
+      <p class="small muted">${watching(ch) ? 'You' : 'Your friend'} never agreed to watch, so the challenge never took effect and everything was refunded.</p>`;
   }
   if (kind === 'default-pass') {
     return `<div class="verdict pass">✅ Proof accepted — no objection</div>
       <div class="flow"><div class="node" style="background:var(--lime)"><div class="who">Back to ${esc(ch.challengerLabel)} (stake + fee deposit)</div><div class="amt">+${fmt(ch.stakeXlm + ch.feeXlm)} XLM</div></div></div>
-      <p class="small muted">Your friend saw the proof and didn’t object, so it passed by default. No jury sat, nobody paid a jury fee. That’s the normal path.</p>`;
+      <p class="small muted">${watching(ch) ? 'You' : 'Your friend'} saw the proof and didn’t object, so it passed by default. No jury sat, nobody paid a jury fee. That’s the normal path.</p>`;
+  }
+  if (kind === 'pass-votes-unknown' && votesKnown) {
+    return `<div class="verdict pass">↩️ No votes revealed — refunded</div>
+      <div class="flow">
+        <div class="node"><div class="who">Contract escrow</div><div class="amt">${ch.stakeXlm} XLM</div></div>
+        <div class="arrow">→</div>
+        <div class="node" style="background:var(--lime)"><div class="who">Back to ${esc(ch.challengerLabel)} (stake + fee${slashTotal ? ' + jury slashes' : ''})</div><div class="amt">+${fmt(ch.stakeXlm + ch.feeXlm + slashTotal)} XLM</div></div>
+        ${appealFee ? `<div class="node"><div class="who">Appeal fee back to appellant</div><div class="amt">+${fmt(appealFee)} XLM</div></div>` : ''}
+      </div>
+      <p class="small muted">Nobody judged the proof, so the challenger is made whole and the whole jury is slashed 5%.</p>`;
   }
   if (kind === 'pass-votes-unknown') {
     return `<div class="verdict pass">✅ Proof accepted</div>
@@ -1897,7 +2032,7 @@ function moneyFlowHtml(ch: Challenge): string {
         <div class="node" style="background:var(--lime)"><div class="who">Back to ${esc(ch.challengerLabel)}</div><div class="amt">+${ch.stakeXlm} XLM</div></div>
         ${feeNode}
       </div>
-      <p class="small muted">The jury sided with the challenger: stake + fee deposit returned, and the objecting friend’s deposit pays the majority jurors (${breakdown}). Minority and non-revealing jurors are slashed 5% of bond.</p>`;
+      <p class="small muted">The jury sided with the challenger: stake + fee deposit returned, and the objecting friend’s deposit pays the majority jurors${splitKnown ? ` (${breakdown})` : ''}. Minority and non-revealing jurors are slashed 5% of bond.${appealNote}</p>`;
   }
   return `<div class="verdict fail">❌ Proof or pay — pay</div>
     <div class="flow">
@@ -1906,15 +2041,22 @@ function moneyFlowHtml(ch: Challenge): string {
       <div class="node" style="background:#ffb3a3"><div class="who">Paid to ${esc(ch.beneficiaryLabel)}</div><div class="amt">+${ch.stakeXlm} XLM</div></div>
       ${feeNode}
     </div>
-    <p class="small muted">The jury was not convinced: stake to your friend, their objection deposit refunded, and your fee deposit pays the majority jurors (${breakdown}). Loser pays the jury. That sting is the whole point: next time, show up.</p>`;
+    <p class="small muted">The jury was not convinced: the stake goes to ${esc(ch.beneficiaryLabel)}, the objection deposit is refunded, and the challenger’s fee deposit pays the majority jurors${splitKnown ? ` (${breakdown})` : ''}. Loser pays the jury.${appealNote} That sting is the whole point: next time, show up.</p>`;
 }
 
 function proofHtml(ch: Challenge): string {
   if (!ch.proofHash || /^0+$/.test(ch.proofHash)) return '';
-  const photo = ch.proofPhoto
-    ? `<img src="${ch.proofPhoto}" alt="Proof photo" style="max-width:100%;border:3px solid var(--ink);border-radius:12px;margin:8px 0" />`
-    : `<p class="small muted">Proof photo lives in the challenger’s browser / invite link; the hash below is anchored on-chain.</p>`;
-  return `<div class="proof-box"><h3>📸 The proof</h3>${photo}
+  const photo = safePhoto(ch.proofPhoto);
+  const link = isPhotoProof(ch) ? '' : ch.proofUri;
+  const evidence = photo
+    ? `<img src="${esc(photo)}" alt="Proof photo" style="max-width:100%;border:3px solid var(--ink);border-radius:12px;margin:8px 0" />`
+    : link
+      ? safeHttpUrl(link)
+        ? `<p>🔗 <a href="${esc(safeHttpUrl(link))}" target="_blank" rel="noopener noreferrer nofollow" style="word-break:break-all"><b>Open the proof link ↗</b><br/>${esc(link)}</a></p>`
+        : `<p class="mono small" style="word-break:break-all">Proof link (can’t be opened): ${esc(link)}</p>`
+      : `<p class="hint" style="color:#b00020;font-weight:700">⚠️ The photo isn’t on this device yet. Your invite link was made before it was taken —
+          ask ${esc(accountByKey(ch.challenger) ? 'the challenger' : ch.challengerLabel.toLowerCase())} to send you the <u>updated link</u> and open it here before you decide.</p>`;
+  return `<div class="proof-box"><h3>📸 The proof</h3>${evidence}
     ${ch.proofText ? `<p class="sub">“${esc(ch.proofText)}”</p>` : ''}
     <p class="mono small">sha256 ${esc(ch.proofHash.slice(0, 32))}…<br/>
     <span class="muted">anchored on-chain. Code ${esc(ch.code)} must show in it.</span></p>
@@ -1926,13 +2068,17 @@ function proofHtml(ch: Challenge): string {
 function inviteHtml(ch: Challenge): string {
   const link = inviteLink(ch);
   if (ch.invited && accountByKey(ch.beneficiary)) return '';
+  const pitch = ch.status === 0
+    ? `🔗 <b>Invite your friend:</b> send this link — they open it on any device, no wallet, no signup,
+    and can accept / decline / object.`
+    : `📤 <b>Friend on another device? Send them this updated link now.</b> The first link was made before your proof existed,
+    so they can’t see it until they open this one.`;
   return `<div class="invite-box" style="margin-top:14px">
-    <p class="hint">🔗 <b>Invite your friend:</b> send this link — they open it on any device, no wallet, no signup,
-    and can accept / decline / object. ${canExportInviteSecret(accountByKey(ch.beneficiary), ch.beneficiary)
+    <p class="hint">${pitch} ${canExportInviteSecret(accountByKey(ch.beneficiary), ch.beneficiary)
       ? 'Demo identity: the link carries testnet demo keys for the friend account and the demo jury; anyone holding it can act as your friend, so send it only to them.'
       : 'This link carries no secret keys — your friend acts with the key already on their device.'}</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-      <button class="btn small lime" data-action="copy-invite">📋 Copy invite link</button>
+      <button class="btn small lime" data-action="copy-invite">📋 Copy ${ch.status === 0 ? 'invite' : 'updated'} link</button>
       <input readonly value="${esc(link)}" style="flex:1;min-width:220px;font-size:.72rem" onclick="this.select()" />
     </div></div>`;
 }
@@ -1948,6 +2094,8 @@ function activeChallengeHtml(): string {
   }
   const now = Date.now();
   const expired = now > ch.deadline;
+  const mine = Boolean(accountByKey(ch.challenger)); // this device can act as the challenger
+  const watcher = watching(ch);
   const committed = ch.jury.filter((k) => ch.votes[k]?.commitHash && !ch.votes[k]?.pending).length;
   const revealed = ch.jury.filter((k) => ch.votes[k]?.revealed).length;
   const acting = state.actingJuror;
@@ -1960,13 +2108,15 @@ function activeChallengeHtml(): string {
   } else if (ch.status === 0) {
     const acceptExpired = Boolean(ch.acceptDeadline && now > ch.acceptDeadline);
     actionHtml = `
-      <h3>🤝 Waiting for your friend to accept</h3>
-      <p class="sub">This challenge does nothing until <b>${esc(ch.beneficiaryLabel)}</b> agrees to watch you.
+      <h3>🤝 ${watcher ? 'Will you watch this promise?' : 'Waiting for your friend to accept'}</h3>
+      <p class="sub">${watcher
+        ? `Accept, and you get <b>${ch.stakeXlm} XLM</b> if the proof never comes.`
+        : `This challenge does nothing until <b>${esc(ch.beneficiaryLabel)}</b> agrees to watch you.`}
       ${acceptExpired ? 'The accept window has closed — settle to refund everything.'
-        : `They have <span class="countdown" data-countdown="${ch.acceptDeadline ?? 0}">${fmtCountdown((ch.acceptDeadline ?? now) - now)}</span> to accept.`}</p>
+        : `${watcher ? 'You' : 'They'} have <span class="countdown" data-countdown="${ch.acceptDeadline ?? 0}">${fmtCountdown((ch.acceptDeadline ?? now) - now)}</span> to accept.`}</p>
       <div style="display:flex;gap:12px;flex-wrap:wrap">
-        <button class="btn lime big" data-action="accept" ${busy || acceptExpired ? 'disabled' : ''}>${busy === 'accept' ? '<span class="spin">◌</span> Accepting…' : '🤝 Friend: I’ll watch — accept'}</button>
-        <button class="btn big" data-action="decline" ${busy ? 'disabled' : ''}>🙅 Friend: decline (full refund)</button>
+        <button class="btn lime big" data-action="accept" ${busy || acceptExpired ? 'disabled' : ''}>${busy === 'accept' ? '<span class="spin">◌</span> Accepting…' : `🤝 ${watcher ? '' : 'Friend: '}I’ll watch — accept`}</button>
+        <button class="btn big" data-action="decline" ${busy ? 'disabled' : ''}>🙅 ${watcher ? 'Decline' : 'Friend: decline'} (full refund)</button>
         ${acceptExpired ? `<button class="btn coral big" data-action="settle" ${busy ? 'disabled' : ''}>↩️ Settle — refund</button>` : ''}
       </div>
       <div class="hint" style="border:2px dashed var(--ink);border-radius:12px;padding:10px 12px;margin:10px 0">
@@ -1977,8 +2127,15 @@ function activeChallengeHtml(): string {
         (production: a public bonded pool); the loser pays the jury, the winner’s deposit refunds.
         No proof by the deadline pays the stake to the friend automatically.
       </div>
-      <p class="hint">Same device? Just click as your friend (demo). Real friend elsewhere? Send the invite link below.</p>
+      ${watcher ? '' : `<p class="hint">${accountByKey(ch.beneficiary)
+        ? 'Same device? Just click as your friend (demo). Real friend elsewhere? Send the invite link below.'
+        : 'This address isn’t one of your demo accounts, so there is no invite link: only its owner can accept.'}</p>`}
       ${inviteHtml(ch)}`;
+  } else if (ch.status === 6 && !expired && (!mine || (ch.invited && watcher))) {
+    actionHtml = `
+      <h3>⏳ You’re watching — waiting for the proof</h3>
+      <p class="sub">The proof photo must show the code <b class="mono">${esc(ch.code)}</b>. When it’s in, ask ${esc(ch.challengerLabel.toLowerCase())}
+      for the <b>updated link</b>: it carries the photo. No proof in time, and the ${ch.stakeXlm} XLM stake is yours.</p>`;
   } else if (ch.status === 6 && !expired) {
     actionHtml = `
       <div class="code-box">
@@ -2005,28 +2162,29 @@ function activeChallengeHtml(): string {
       </div>`;
   } else if (ch.status === 6 && expired) {
     actionHtml = `<div class="verdict fail">⏰ Deadline missed</div>
-      <p class="sub">No proof arrived. Anyone can now settle — the stake pays your friend. That’s the deal you signed.</p>
+      <p class="sub">No proof arrived. Anyone can now settle — the stake pays ${watcher ? 'you' : 'your friend'}. That’s the deal.</p>
       <button class="btn coral big" data-action="settle" ${busy ? 'disabled' : ''}>${busy === 'settle' ? '<span class="spin">◌</span> Settling…' : '💸 Settle — pay out'}</button>`;
   } else if (ch.status === 1) {
     const objExpired = Boolean(ch.objectionDeadline && now > ch.objectionDeadline);
     actionHtml = `
       ${proofHtml(ch)}
-      <h3>${objExpired ? '✅ No objection — proof passes by default' : '👀 Your friend is looking…'}</h3>
+      <h3>${objExpired ? '✅ No objection — proof passes by default' : watcher ? '👀 Your turn: is this proof real?' : '👀 Your friend is looking…'}</h3>
       <p class="sub">${objExpired
-        ? 'The objection window closed with no objection. Settle to get stake + fee deposit back. No jury ever sat.'
+        ? 'The objection window closed with no objection. Settle to send stake + fee deposit back to the challenger. No jury ever sat.'
         : `Proof passes by default in <span class="countdown" data-countdown="${ch.objectionDeadline ?? 0}">${fmtCountdown((ch.objectionDeadline ?? now) - now)}</span>
-           unless your friend objects. Objecting posts a ${ch.feeXlm} XLM fee deposit and convenes a jury of 3 — <b>the loser pays the jury</b>, the winner’s deposit is refunded.`}</p>
+           unless ${watcher ? 'you object' : 'your friend objects'}. ${watcher ? '<b>Happy with it? Do nothing.</b> ' : ''}Objecting posts a ${ch.feeXlm} XLM fee deposit and convenes a jury of 3 — <b>the loser pays the jury</b>, the winner’s deposit is refunded.`}</p>
       <div style="display:flex;gap:12px;flex-wrap:wrap">
         ${objExpired
-          ? `<button class="btn lime big" data-action="settle" ${busy ? 'disabled' : ''}>${busy === 'settle' ? '<span class="spin">◌</span> Settling…' : '🏁 Settle — get it all back'}</button>`
-          : `<button class="btn coral big" data-action="object" ${busy ? 'disabled' : ''}>${busy === 'object' ? '<span class="spin">◌</span> Objecting…' : '🙋 Friend: I object — convene the jury'}</button>
-             <button class="btn big" disabled>😌 Friend: looks good (just wait ${fmtWindow(ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS)})</button>`}
+          ? `<button class="btn lime big" data-action="settle" ${busy ? 'disabled' : ''}>${busy === 'settle' ? '<span class="spin">◌</span> Settling…' : '🏁 Settle — refund the challenger'}</button>`
+          : `<button class="btn coral big" data-action="object" ${busy ? 'disabled' : ''}>${busy === 'object' ? '<span class="spin">◌</span> Objecting…' : `🙋 ${watcher ? '' : 'Friend: '}I object — convene the jury`}</button>`}
       </div>
       ${inviteHtml(ch)}`;
   } else if (ch.status === 2) {
     const jurySize = ch.jury.length;
     const allCommitted = jurySize > 0 && committed === jurySize;
     const voteExpired = Boolean(ch.voteDeadline && now > ch.voteDeadline);
+    const votableHere = ch.jury.some((k) => accountByKey(k) && (!ch.votes[k]?.commitHash || ch.votes[k]?.pending));
+    const revealableHere = ch.jury.some((k) => ch.votes[k]?.saltHex && !ch.votes[k]?.revealed);
     const majorityNeeded = Math.floor(jurySize / 2) + 1;
     actionHtml = `
       <h3>The jury · round ${ch.round}</h3>
@@ -2052,6 +2210,8 @@ function activeChallengeHtml(): string {
         : actingRec.pending ? `
           <p class="sub" style="margin-top:12px">⏳ ${esc(labelFor(acting))}’s commit didn’t confirm yet. Retry reuses the exact same blind commitment and checks the chain first — it can’t double-commit.</p>
           <button class="btn ink" data-action="commit" ${busy ? 'disabled' : ''}>${busy === 'commit' ? '<span class="spin">◌</span> Checking chain…' : '🔒 Retry commit (same blind vote)'}</button>`
+ : !actingRec.revealed && !actingRec.saltHex ? `
+          <p class="sub" style="margin-top:12px">🔒 ${esc(labelFor(acting))} voted on another device. Only that device can reveal this vote.</p>`
         : !actingRec.revealed ? `
           <p class="sub" style="margin-top:12px">🔒 ${esc(labelFor(acting))} has committed. ${allCommitted ? 'All in — reveal time!' : `Waiting for ${jurySize - committed} more commit(s) before reveal.`}</p>
           <button class="btn lime" data-action="reveal" ${busy || !allCommitted ? 'disabled' : ''}>🔓 Reveal my vote</button>`
@@ -2060,10 +2220,13 @@ function activeChallengeHtml(): string {
         <p class="sub">Jurors are voting blind — commit first, reveal after all ${jurySize} are in. Flip to <b>Juror view</b> (top right) to vote as any drawn juror.</p>
         <button class="btn" data-action="role-juror">⚖️ Switch to Juror view</button>`}
       ${voteExpired ? '' : `<div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
-        ${committed < jurySize ? `<button class="btn small" data-action="auto-commit" ${busy ? 'disabled' : ''}>🤖 Demo autopilot: commit remaining jurors (simulated humans + rule-based AI)</button>` : ''}
-        ${allCommitted && revealed < jurySize ? `<button class="btn small lime" data-action="auto-reveal" ${busy ? 'disabled' : ''}>🔓 Reveal all (demo)</button>` : ''}
-      </div>`}
-      <p class="hint">Committed ${committed}/${jurySize} · Revealed ${revealed}/${jurySize} · ${majorityNeeded} of ${jurySize} decides.</p>`;
+        ${committed < jurySize && votableHere ? `<button class="btn small" data-action="auto-commit" ${busy ? 'disabled' : ''}>🤖 Demo autopilot: commit remaining jurors (simulated humans + rule-based AI)</button>` : ''}
+        ${allCommitted && revealableHere ? `<button class="btn small lime" data-action="auto-reveal" ${busy ? 'disabled' : ''}>🔓 Reveal all (demo)</button>` : ''}
+      </div>
+      ${!allCommitted && !votableHere ? `<p class="hint">⚖️ The remaining ${jurySize - committed} juror(s) aren’t on this device — they vote in the challenger’s browser. Results show up here by themselves.</p>` : ''}
+      ${allCommitted && !revealableHere && revealed < jurySize ? `<p class="hint">🔒 All votes are in. The ${jurySize - revealed} still hidden were cast on another device — reveal them there.</p>` : ''}`}
+      <p class="hint">Committed ${committed}/${jurySize} · Revealed ${revealed}/${jurySize} · ${majorityNeeded} of ${jurySize} decides.</p>
+      ${inviteHtml(ch)}`;
   } else if (ch.status === 3) {
     // Only round 1 can be appealed (contract reverts AlreadyAppealed #17
     // in round 2) and round-2 settle is immediate — no second window.
@@ -2071,7 +2234,7 @@ function activeChallengeHtml(): string {
     const settleGraceUntil = ch.round === 1 && ch.appealDeadline ? ch.appealDeadline + SETTLE_GRACE_MS : 0;
     const settleWaiting = Boolean(settleGraceUntil && now > (ch.appealDeadline ?? 0) && now <= settleGraceUntil);
     const appellant = loserAccount(ch);
-    const loserName = ch.outcome === 1 ? ch.beneficiaryLabel : 'You (the challenger)';
+    const loserName = ch.outcome === 1 ? ch.beneficiaryLabel : mine ? 'You (the challenger)' : ch.challengerLabel;
     actionHtml = `
       <h3>The jury has spoken · round ${ch.round}</h3>
       <div class="jury-row">${ch.jury.map((k) => jurorCardHtml(ch, k)).join('')}</div>
@@ -2098,6 +2261,8 @@ function activeChallengeHtml(): string {
       <button class="btn lime" data-action="scroll-create">🔁 New challenge</button>`;
   }
 
+  // An invited friend came here to decide: put the decision above the details.
+  const actionFirst = watcher && (ch.status === 0 || ch.status === 1);
   return `<div class="card" id="arena">
     <span class="tag coral">The arena</span>
     <div class="ch-head">
@@ -2107,11 +2272,12 @@ function activeChallengeHtml(): string {
       </div>
       <span class="status ${STATUS_CLASS[ch.status]}">${STATUS_LABEL[ch.status]}</span>
     </div>
+    ${actionFirst ? actionHtml : ''}
     ${stepperHtml(ch)}
     <div class="kv">
       <div class="cell"><div class="k">Commitment stake</div><div class="v">${ch.stakeXlm} XLM</div></div>
       <div class="cell"><div class="k">Jury-fee deposit</div><div class="v">${ch.feeXlm} XLM</div></div>
-      <div class="cell"><div class="k">Deadline</div><div class="v countdown ${expired && ch.deadline ? 'urgent' : ''}" data-countdown="${ch.deadline}">${isTerminal(ch.status) ? 'done' : ch.deadline ? fmtCountdown(ch.deadline - now) : 'starts on accept'}</div></div>
+      <div class="cell"><div class="k">Deadline</div><div class="v">${deadlineHtml(ch)}</div></div>
       <div class="cell"><div class="k">Friend watching (paid on fail)</div><div class="v" style="font-size:.95rem">${esc(ch.beneficiaryLabel)}</div></div>
       <div class="cell"><div class="k">Challenger</div><div class="v mono">${esc(shortAddr(ch.challenger))}</div></div>
       <div class="cell"><div class="k">Proof code</div><div class="v mono">${esc(ch.code)}</div></div>
@@ -2119,7 +2285,7 @@ function activeChallengeHtml(): string {
       ${ch.status === 3 && ch.round === 1 && ch.appealDeadline ? `<div class="cell"><div class="k">Appeal window / settle unlocks</div><div class="v countdown" data-countdown="${ch.appealDeadline}">${fmtCountdown(ch.appealDeadline - now)}</div></div>` : ''}
     </div>
     ${[2, 3, 4, 5].includes(ch.status) && ch.proofHash && !/^0+$/.test(ch.proofHash) ? proofHtml(ch) : ''}
-    ${actionHtml}
+    ${actionFirst ? '' : actionHtml}
   </div>`;
 }
 
@@ -2269,7 +2435,7 @@ function challengesHtml(): string {
     <td><b>${ch.stakeXlm} XLM</b><br/><span class="small muted">fee ${ch.feeXlm}</span></td>
     <td><span class="status ${STATUS_CLASS[ch.status]}">${STATUS_LABEL[ch.status]}</span>
       ${ch.outcome ? `<br/><span class="small">${ch.outcome === 1 ? '✅ pass' : '❌ fail'}</span>` : ''}</td>
-    <td class="countdown" data-countdown="${ch.deadline}">${isTerminal(ch.status) || !ch.deadline ? '—' : fmtCountdown(ch.deadline - Date.now())}</td>
+    <td>${isTerminal(ch.status) ? '—' : deadlineHtml(ch)}</td>
   </tr>`).join('');
 
   // Leaderboard: challengers by record, jurors by reputation.
@@ -2556,8 +2722,8 @@ window.setInterval(() => {
   // proof deadline -> settle payout; vote deadline -> settle with revealed
   // votes; appeal window -> settle unlocks.
   const crossings: [boolean, string, string][] = [
-    [ch.status === 6 && now > ch.deadline, `${ch.id}:proof`, '⏰ Deadline missed — settle to pay your friend.'],
-    [ch.status === 1 && Boolean(ch.objectionDeadline && now > ch.objectionDeadline), `${ch.id}:objection`, '✅ No objection — proof passes by default. Settle to get it all back.'],
+    [ch.status === 6 && now > ch.deadline, `${ch.id}:proof`, '⏰ Deadline missed — settle to pay out the stake.'],
+    [ch.status === 1 && Boolean(ch.objectionDeadline && now > ch.objectionDeadline), `${ch.id}:objection`, '✅ No objection — proof passes by default. Settle to refund the challenger.'],
     [ch.status === 0 && Boolean(ch.acceptDeadline && now > ch.acceptDeadline), `${ch.id}:accept`, '🤝 Accept window closed — settle to refund everything.'],
     [ch.status === 2 && Boolean(ch.voteDeadline && now > ch.voteDeadline), `${ch.id}:vote:${ch.round}`, '⏰ Vote deadline passed — settle with the revealed votes.'],
     [ch.status === 3 && ch.round === 1 && Boolean(ch.appealDeadline && now > ch.appealDeadline && now <= ch.appealDeadline + SETTLE_GRACE_MS), `${ch.id}:appeal:${ch.round}`, '📣 Appeal window closed — waiting for the chain clock, settle unlocks in a few seconds.'],
@@ -2580,18 +2746,25 @@ window.setInterval(() => {
 let syncing = false;
 async function syncChallengesFromChain(includeTerminal = false): Promise<void> {
   if (syncing || busy || !deployed() || !state.accounts.length) return;
-  const open = state.challenges.filter((c) => !c.example && (includeTerminal || !isTerminal(c.status)));
+  // Settled ones are re-read only until their final votes are in.
+  const open = state.challenges.filter((c) =>
+    !c.example && (includeTerminal || !isTerminal(c.status) || (c.jury.length > 0 && !c.votesSynced)));
   if (!open.length) return;
   syncing = true;
   try {
     let changed = false;
     for (const ch of open) {
-      const before = `${ch.status}:${ch.outcome}:${ch.round}:${ch.jury.join(',')}:${ch.deadline}:${ch.proofHash}:${ch.beneficiary}:${ch.appellant ?? ''}`;
-      await refreshFromChain(ch);
-      const after = `${ch.status}:${ch.outcome}:${ch.round}:${ch.jury.join(',')}:${ch.deadline}:${ch.proofHash}:${ch.beneficiary}:${ch.appellant ?? ''}`;
-      if (before !== after) {
-        changed = true;
-        if (ch.status === 6) toast(`🤝 Your friend accepted challenge #${ch.id} — the clock is running. Proof code ${ch.code}.`);
+      const view = (): string => JSON.stringify([ch.outcome, ch.round, ch.jury, ch.deadline, ch.proofHash, ch.beneficiary, ch.appellant,
+        ch.jury.map((k) => [ch.votes[k]?.commitHash, ch.votes[k]?.pending, ch.votes[k]?.revealed])]);
+      const before = view();
+      const { status, round } = ch;
+      await refreshFromChain(ch, true);
+      if (ch.status !== status || before !== view()) changed = true;
+      if (ch.status !== status || ch.round !== round) {
+        if (ch.status === 0 || ch.status === 3) continue; // nothing to announce
+        if (ch.status === 1) toast(`📸 Proof is in for challenge #${ch.id}.`);
+        else if (ch.round >= 2 && ch.status === 2) toast(`📣 Appeal filed on #${ch.id} — a new jury of ${ch.jury.length} is voting.`);
+        else if (ch.status === 6) toast(`🤝 Your friend accepted challenge #${ch.id} — the clock is running. Proof code ${ch.code}.`);
         else if (ch.status === 2) toast(`🙋 Your friend objected on #${ch.id} — jury convened.`);
         else if (isTerminal(ch.status)) toast(`🏁 Challenge #${ch.id} settled on-chain: ${STATUS_LABEL[ch.status]}.`);
       }

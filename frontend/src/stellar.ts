@@ -142,6 +142,12 @@ export interface InvokeOptions {
    * actually happened instead of blindly re-sending (and double-paying).
    */
   onHash?: (hash: string) => void;
+  /**
+   * Called when an attempt definitively did not take effect and is about to
+   * be re-prepared and re-sent. Callers must drop the old hash here: from now
+   * on it says nothing about whether the next attempt lands.
+   */
+  onRetry?: (failed: InvokeError, attempt: number) => void;
 }
 
 /**
@@ -263,7 +269,12 @@ async function invokeSerialized(
         try {
           sent = await srv.sendTransaction(prepared);
         } catch (e) {
-          throw new InvokeError('send-ambiguous', `sendTransaction for ${method} threw (outcome unknown): ${String(e)}`);
+          // The hash is fixed by the signed tx, so the caller can still look it up.
+          throw new InvokeError(
+            'send-ambiguous',
+            `sendTransaction for ${method} threw (outcome unknown): ${String(e)}`,
+            bytesToHex(prepared.hash()),
+          );
         }
         if (sent.status === 'ERROR') {
           throw new InvokeError(
@@ -320,6 +331,34 @@ async function invokeSerialized(
   );
 }
 
+const CREATE_ATTEMPTS = 12;
+
+/**
+ * invoke() that re-prepares and re-sends when an attempt provably had no
+ * effect. create_challenge needs this: the new id comes from one global
+ * counter, so visitors who simulate in the same ledger all declare the same
+ * Challenge(n) storage key. The first one lands; the others trap on a key
+ * outside their footprint. A fresh simulation picks up the next free id.
+ * Ambiguous outcomes are never retried here, so nobody can pay twice.
+ */
+async function invokeWithRetry(
+  method: string,
+  args: xdr.ScVal[],
+  signer: Keypair,
+  opts?: InvokeOptions,
+): Promise<InvokeResult> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await invoke(method, args, signer, opts);
+    } catch (e) {
+      const noEffect = e instanceof InvokeError && (e.code === 'onchain-failed' || e.code === 'send-rejected');
+      if (!noEffect || attempt >= CREATE_ATTEMPTS) throw e;
+      opts?.onRetry?.(e, attempt);
+      await sleep(500 + Math.random() * 3000); // jitter, so colliding visitors spread out
+    }
+  }
+}
+
 /** Read-only contract call via simulation. `source` just needs to exist on testnet. */
 export async function readContract(
   method: string,
@@ -346,6 +385,38 @@ export async function readContract(
   }
   if (!sim.result?.retval) return undefined;
   return scValToNative(sim.result.retval);
+}
+
+export interface JuryVotes {
+  commits: Record<string, string>; // juror address -> commit hash (hex)
+  reveals: Record<string, boolean>; // juror address -> revealed vote
+}
+
+/**
+ * Jury votes of the current round, read straight from contract storage (the
+ * contract has no view function for them). This is what lets a device show
+ * votes that were cast somewhere else.
+ */
+export async function readJuryVotes(challengeId: number): Promise<JuryVotes> {
+  const storageKey = (name: 'Commits' | 'Reveals'): xdr.LedgerKey => xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(CONTRACT_ID).toScAddress(),
+      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(name), argU64(challengeId)]),
+      durability: xdr.ContractDataDurability.persistent,
+    }),
+  );
+  const { entries } = await getServer().getLedgerEntries(storageKey('Commits'), storageKey('Reveals'));
+  const votes: JuryVotes = { commits: {}, reveals: {} };
+  for (const { val } of entries) {
+    if (val.type !== 'contractData') continue;
+    const [name] = scValToNative(val.contractData.key) as [string];
+    const map = scValToNative(val.contractData.val) as Record<string, unknown>;
+    for (const [juror, v] of Object.entries(map)) {
+      if (name === 'Commits') votes.commits[juror] = bytesToHex(Uint8Array.from(v as Iterable<number>));
+      else if (name === 'Reveals') votes.reveals[juror] = Boolean(v);
+    }
+  }
+  return votes;
 }
 
 // ---------------------------------------------------------------------------
@@ -376,7 +447,7 @@ export const chain = {
     objectionWindowSecs: number,
     opts?: InvokeOptions,
   ) {
-    return invoke(
+    return invokeWithRetry(
       'create_challenge',
       [
         argAddress(signer.publicKey()),
@@ -462,6 +533,19 @@ export async function accountExists(publicKey: string): Promise<boolean> {
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+/** XLM balance of an account, or null when Horizon can't tell us. */
+export async function nativeBalance(publicKey: string): Promise<number | null> {
+  try {
+    const res = await fetch(`${HORIZON_URL}/accounts/${encodeURIComponent(publicKey)}`);
+    if (!res.ok) return null;
+    const { balances } = (await res.json()) as { balances: { asset_type: string; balance: string }[] };
+    const native = balances.find((b) => b.asset_type === 'native');
+    return native ? Number(native.balance) : null;
+  } catch {
+    return null;
   }
 }
 

@@ -232,6 +232,16 @@ footer a{color:var(--lime)}
 .replay-dot.now{background:var(--coral);transform:scale(1.25)}
 @media(max-width:640px){.replay-stage{grid-template-columns:1fr}.replay-icon{font-size:3.4rem;padding:14px 0}}
 
+/* sticky header: keep the promise itself in view when jumping to the arena */
+#arena{scroll-margin-top:90px}
+@media(max-width:640px){#arena{scroll-margin-top:150px}}
+
+/* phones: toast drops in from the top, clear of the buttons it talks about */
+@media(max-width:640px){
+  .toast{top:10px;bottom:auto;transform:translateX(-50%) translateY(-160%);width:max-content;
+    padding:9px 14px;font-size:.84rem;line-height:1.35;pointer-events:none}
+}
+
 /* mobile header: compact, no quarter-screen top bar */
 @media(max-width:640px){
   header{gap:8px;padding:8px 12px}

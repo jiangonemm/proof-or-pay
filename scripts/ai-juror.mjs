@@ -6,14 +6,19 @@
 // commit-reveal, earning the verification fee at settlement.
 //
 // Judging logic (honest label): rule-based, not a vision model. It
-// fetches the proof URI and checks (1) the system code appears in the
-// URI/content, (2) sha256(proof URI) matches the on-chain proof hash.
+// checks (1) the system code appears in the proof text, (2) the proof
+// matches the on-chain proof hash. For a link proof it fetches the link.
+// For a photo proof (pop-photo://…) only the hash is on-chain; the photo
+// and caption travel in the invite link, so pass that as INVITE_LINK.
+// Without it the agent abstains: it will not judge a photo it never got.
 // A production agent would swap in a vision model; the protocol does
 // not care — jurors bring their own tech, accuracy is enforced by the
 // bond slash, not by the platform.
 //
 // Usage:
 //   CONTRACT_ID=C... CHALLENGE_ID=1 node ai-juror.mjs
+//   INVITE_LINK='https://…#invite=…' is needed for photo proofs. It holds
+//   testnet demo keys: keep it out of logs and commits.
 //   POOL_ID=1 (default) selects the verifier pool to bond into; it must
 //   match the challenge's pool_id for the juror to be drawable.
 // Key: AI_JUROR_SECRET in ../.env (created + Friendbot-funded if absent).
@@ -52,13 +57,26 @@ if (!ch.jury.includes(me.publicKey())) {
 }
 
 // Judge: code present + hash matches.
-let content = "";
-try {
-  const r = await fetch(ch.proof_uri);
-  content = await r.text();
-} catch { /* URI may be a placeholder; fall back to URI string checks */ }
-const codeOk = ch.proof_uri.includes(ch.code) || content.includes(ch.code);
-const hashOk = sha256(ch.proof_uri).equals(Buffer.from(ch.proof_hash));
+let proof; // what the on-chain hash was taken over
+let text; // where the code has to appear
+if (ch.proof_uri.startsWith("pop-photo://")) {
+  const payload = (process.env.INVITE_LINK || "").split("#invite=")[1];
+  const invite = payload ? JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) : {};
+  if (!invite.proofPhoto || BigInt(invite.cid) !== CHALLENGE_ID) {
+    console.error("photo proof: set INVITE_LINK to the updated invite link of this challenge (it carries the photo). Not voting.");
+    process.exit(2);
+  }
+  proof = invite.proofPhoto;
+  text = invite.proofText || "";
+} else {
+  proof = ch.proof_uri;
+  text = ch.proof_uri;
+  try {
+    text += await (await fetch(ch.proof_uri)).text();
+  } catch { /* URI may be a placeholder; fall back to URI string checks */ }
+}
+const codeOk = text.toUpperCase().includes(ch.code.toUpperCase());
+const hashOk = sha256(proof).equals(Buffer.from(ch.proof_hash));
 const vote = codeOk && hashOk;
 console.log(`judging: codeOk=${codeOk} hashOk=${hashOk} -> vote ${vote ? "PASS" : "FAIL"}`);
 
