@@ -417,3 +417,16 @@ html[lang^="zh"] .hero h1{line-height:1.2}
 .board-row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:2px 14px;padding:7px 0;
   border-bottom:2px dashed #0a0a0f22}
 .board-row>span:first-child{white-space:nowrap}
+
+/* demo account rows: details drop below the name when both do not fit,
+   instead of breaking "funded" mid-word beside it */
+.acct-row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:8px 0;
+  border-bottom:2px dashed #0a0a0f22}
+.acct-row>span:first-child{white-space:nowrap}
+/* receipts on phones: the status mark stays on the line of its text */
+@media(max-width:640px){
+  .txlog .entry>span:nth-child(2){flex:1 1 calc(100% - 30px);min-width:0}
+}
+/* a button that is working shows its progress text; the usual disabled fade
+   left that text pale grey on a real phone */
+.btn:disabled:has(.spin){opacity:.8}

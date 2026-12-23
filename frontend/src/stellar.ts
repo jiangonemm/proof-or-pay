@@ -29,7 +29,7 @@ import {
   RPC_URL,
   isContractDeployed,
 } from './config';
-import { isBadSequenceError } from './logic';
+import { inclusionFeeBid, isBadSequenceError, isInsufficientFeeError } from './logic';
 
 export { isContractDeployed };
 
@@ -247,6 +247,7 @@ async function invokeSerialized(
   const contract = new Contract(CONTRACT_ID);
 
   let hash = '';
+  let feeAttempt = 0; // raised each time the network says the fee bid is too low
   for (let attempt = 0; ; attempt++) {
     try {
       hash = await withSignerLock(signer.publicKey(), async () => {
@@ -255,7 +256,7 @@ async function invokeSerialized(
           await clockReady(); // so the validity window below is in chain time
           const account = await srv.getAccount(signer.publicKey());
           const tx = new TransactionBuilder(account, {
-            fee: BASE_FEE,
+            fee: inclusionFeeBid(feeAttempt),
             networkPassphrase: NETWORK_PASSPHRASE,
             timebounds: validFor(120),
           })
@@ -292,8 +293,10 @@ async function invokeSerialized(
       });
       break;
     } catch (e) {
+      const feeTooLow = e instanceof InvokeError && !e.ambiguous && isInsufficientFeeError(e);
+      if (feeTooLow) feeAttempt++;
       const retryable = e instanceof InvokeError && !e.ambiguous &&
-        (isBadSequenceError(e) || e.message.includes('retry') && e.message.includes('later'));
+        (feeTooLow || isBadSequenceError(e) || e.message.includes('retry') && e.message.includes('later'));
       if (retryable && attempt < 5) {
         await sleep(1200 * (attempt + 1) + Math.random() * 800);
         continue;
