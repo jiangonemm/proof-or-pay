@@ -62,7 +62,7 @@ Soroban calls automatically, and every write then shows its hash linked to
    `sha256(vote_byte || salt || verifier_address_xdr || challenge_id_be64)` goes on-chain
    (`new Address(addr).toScVal().toXDR()`, challenge id as 8-byte big-endian); the salt
    stays in this browser. "Demo autopilot" commits the remaining jurors.
-6. **Reveal → final verdict → settle immediately** — after all commits, reveal; majority of the drawn
+6. **Reveal → final verdict → settle immediately** — reveal any time after your own commit and before the vote deadline (the UI does not gate reveal on all jurors committing: if one juror never commits, timely voters must still be able to reveal or they would be slashed as unrevealed); majority of the drawn
    jury decides (2 of 3). That single 3-juror round is final (finality
    tradeoff: no appeal can overturn a wrong or unlucky verdict — the price
    of fast settlement for small, friend-watched stakes), so once `DECIDED`

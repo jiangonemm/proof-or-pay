@@ -2308,14 +2308,14 @@ function activeChallengeHtml(): string {
           <p class="sub" style="margin-top:12px">${allCommitted
             ? t('jury.committedAllIn', { name: esc(labelFor(acting)) })
             : t('jury.committedWaiting', { name: esc(labelFor(acting)), n: jurySize - committed })}</p>
-          <button class="btn lime" data-action="reveal" ${busy || !allCommitted ? 'disabled' : ''}>${t('jury.revealMine')}</button>`
+          <button class="btn lime" data-action="reveal" ${busy ? 'disabled' : ''}>${t('jury.revealMine')}</button>`
         : `<p class="sub" style="margin-top:12px">${t('jury.revealedCount', { revealed, total: jurySize })}</p>`}
       ` : `
         <p class="sub">${t('jury.blindSub', { total: jurySize })}</p>
         <button class="btn" data-action="role-juror">${t('jury.switchView')}</button>`}
       ${voteExpired ? '' : `<div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
         ${committed < jurySize && votableHere ? `<button class="btn small" data-action="auto-commit" ${busy ? 'disabled' : ''}>${t('jury.autoCommit')}</button>` : ''}
-        ${allCommitted && revealableHere ? `<button class="btn small lime" data-action="auto-reveal" ${busy ? 'disabled' : ''}>${t('jury.autoReveal')}</button>` : ''}
+        ${revealableHere ? `<button class="btn small lime" data-action="auto-reveal" ${busy ? 'disabled' : ''}>${t('jury.autoReveal')}</button>` : ''}
       </div>
       ${!allCommitted && !votableHere ? `<p class="hint">${t('jury.remainingElsewhere', { n: jurySize - committed })}</p>` : ''}
       ${allCommitted && !revealableHere && revealed < jurySize ? `<p class="hint">${t('jury.hiddenElsewhere', { n: jurySize - revealed })}</p>` : ''}`}
