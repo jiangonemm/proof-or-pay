@@ -2525,13 +2525,13 @@ function challengesHtml(): string {
         <tbody>${rows}</tbody></table></div>
       <div>
         <div class="card" style="margin-bottom:18px"><h3>${t('board.challengers')}</h3>
-          ${(showAllBoard ? board : board.slice(0, 3)).map((r, i) => `<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:2px dashed #0a0a0f22">
+          ${(showAllBoard ? board : board.slice(0, 3)).map((r, i) => `<div class="board-row">
             <span>${['🥇', '🥈', '🥉'][i] ?? '·'} <b>${esc(displayLabel(r.label))}</b></span>
             <span class="mono small">${t('board.record', { pass: r.pass, fail: r.fail, staked: r.staked })}</span></div>`).join('')}
         </div>
         <div class="card"><h3>${t('board.jurorsByRep')}</h3>
           ${jurorBoard.length
-            ? (showAllBoard ? jurorBoard : jurorBoard.slice(0, 3)).map((j) => `<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:2px dashed #0a0a0f22">
+            ? (showAllBoard ? jurorBoard : jurorBoard.slice(0, 3)).map((j) => `<div class="board-row">
                 <span>${j.kind === 1 ? '🤖' : '🧑'} <b>${esc(j.label)}</b></span>
                 <span class="mono small">${t('board.jurorRecord', { rep: j.reputation, bond: j.stakeXlm })}</span></div>`).join('')
             : `<p class="small muted">${t('board.seatJury')}</p>`}

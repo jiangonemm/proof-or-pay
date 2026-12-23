@@ -12,8 +12,10 @@ html{scroll-behavior:smooth}
 body{background:var(--paper);color:var(--ink);font-family:var(--font-body);overflow-x:hidden;
   background-image:radial-gradient(#0a0a0f14 1.2px,transparent 1.3px);background-size:22px 22px}
 a{color:inherit}
-button{font-family:inherit;cursor:pointer}
-input,select,textarea{font-family:inherit;font-size:1rem}
+/* iOS Safari paints <button> text system blue and disabled buttons pale grey
+   unless the page sets a colour; desktop browsers default to black. */
+button{font-family:inherit;cursor:pointer;color:var(--ink)}
+input,select,textarea{font-family:inherit;font-size:1rem;color:var(--ink)}
 ::selection{background:var(--lime)}
 
 /* ---------- header ---------- */
@@ -200,8 +202,11 @@ tr.active-row td{background:var(--paper2)}
 .banner.live{background:var(--lime)}
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(140%);z-index:99;
   background:var(--ink);color:var(--paper);border:var(--line);box-shadow:var(--shadow);
-  padding:14px 22px;font-weight:700;max-width:min(92vw,560px);text-align:center;transition:transform .25s}
-.toast.show{transform:translateX(-50%) translateY(0)}
+  padding:14px 22px;font-weight:700;max-width:min(92vw,560px);text-align:center;
+  /* hidden toast is also transparent: on phones its shadow showed as a short
+     black line at the top edge of the screen */
+  opacity:0;transition:transform .25s,opacity .2s}
+.toast.show{transform:translateX(-50%) translateY(0);opacity:1}
 .toast.error{background:var(--coral);color:#fff}
 
 /* how it works */
@@ -406,3 +411,9 @@ html[lang^="zh"] .hero h1{line-height:1.2}
 .grid>*{min-width:0}
 .ch-goal,.c-goal,.entry,.toast,.hint{overflow-wrap:anywhere}
 .clock-warn{border:var(--line);background:var(--coral);color:#fff;font-weight:700;padding:10px 14px;margin-bottom:12px;line-height:1.4}
+
+/* leaderboard rows: when name and record do not fit on one line the record
+   drops below, instead of both columns breaking mid-word */
+.board-row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:2px 14px;padding:7px 0;
+  border-bottom:2px dashed #0a0a0f22}
+.board-row>span:first-child{white-space:nowrap}
