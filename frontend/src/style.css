@@ -373,8 +373,10 @@ html[lang^="zh"] .hero h1{line-height:1.2}
   /* Four steps always share one row: equal columns, labels may wrap
      inside their own column instead of step 4 dropping to a new line. */
   .flow-bar{padding:14px 12px}
-  .flow-steps{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;font-size:.78rem;
-    text-align:center;line-height:1.25;align-items:start}
+  /* columns follow their label, so a short label lends room to a long one;
+     keep-all stops a Chinese label from leaving one character on a second line */
+  .flow-steps{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:6px;
+    font-size:.78rem;text-align:center;line-height:1.25;align-items:start;word-break:keep-all}
   .flow-step.now{padding:2px 4px}
 
   /* Leaderboard: one card per challenge instead of a five-column table
