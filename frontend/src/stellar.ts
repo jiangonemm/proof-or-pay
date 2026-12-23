@@ -395,7 +395,7 @@ export interface JuryVotes {
 }
 
 /**
- * Jury votes of the current round, read straight from contract storage (the
+ * Jury votes, read straight from contract storage (the
  * contract has no view function for them). This is what lets a device show
  * votes that were cast somewhere else.
  */
@@ -443,7 +443,6 @@ export const chain = {
     stakeStroops: bigint,
     feeStroops: bigint,
     durationSecs: number,
-    appealWindowSecs: number,
     voteWindowSecs: number,
     acceptWindowSecs: number,
     objectionWindowSecs: number,
@@ -459,7 +458,6 @@ export const chain = {
         argI128(stakeStroops),
         argI128(feeStroops),
         argU64(durationSecs),
-        argU64(appealWindowSecs),
         argU64(voteWindowSecs),
         argU64(acceptWindowSecs),
         argU64(objectionWindowSecs),
@@ -490,9 +488,6 @@ export const chain = {
   },
   revealVote(signer: Keypair, challengeId: number, vote: boolean, salt: Uint8Array, opts?: InvokeOptions) {
     return invoke('reveal_vote', [argAddress(signer.publicKey()), argU64(challengeId), argBool(vote), argBytes(salt)], signer, opts);
-  },
-  appeal(signer: Keypair, challengeId: number, appealFeeStroops: bigint, opts?: InvokeOptions) {
-    return invoke('appeal', [argAddress(signer.publicKey()), argU64(challengeId), argI128(appealFeeStroops)], signer, opts);
   },
   settle(signer: Keypair, challengeId: number, opts?: InvokeOptions) {
     return invoke('settle', [argU64(challengeId)], signer, opts);

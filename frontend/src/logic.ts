@@ -28,17 +28,34 @@ export function settlementKind(ch: {
 }
 
 /**
- * The appeal deposit joins the jury reward pool only when the appellant is
- * the ultimate loser (pass → beneficiary loses; fail → challenger loses).
- * If the appellant won the appeal, their deposit refunds instead.
+ * Uncommitted vote picks, keyed by challenge + juror identity. One shared
+ * `pendingVote` lost the pick whenever the demo identity switcher changed
+ * juror (and could leak one juror's pick to another); keying by identity
+ * keeps each juror's own pass/fail choice until they commit it.
  */
-export function appealFeeInRewardPool(ch: {
-  round: number; outcome: number; appellant?: string;
-  challenger: string; beneficiary: string;
-}): boolean {
-  if (ch.round < 2 || !ch.appellant) return false;
-  const loser = ch.outcome === 1 ? ch.beneficiary : ch.outcome === 2 ? ch.challenger : '';
-  return Boolean(loser) && ch.appellant === loser;
+export type VoteSelections = Map<string, boolean>;
+
+const voteSelectionKey = (challengeId: number, jurorKey: string): string =>
+  `${challengeId}:${jurorKey}`;
+
+/** The juror's current pick for this challenge, or null if they haven't picked. */
+export function getVoteSelection(
+  selections: VoteSelections, challengeId: number, jurorKey: string,
+): boolean | null {
+  const key = voteSelectionKey(challengeId, jurorKey);
+  return selections.has(key) ? (selections.get(key) as boolean) : null;
+}
+
+export function setVoteSelection(
+  selections: VoteSelections, challengeId: number, jurorKey: string, vote: boolean,
+): void {
+  selections.set(voteSelectionKey(challengeId, jurorKey), vote);
+}
+
+export function clearVoteSelection(
+  selections: VoteSelections, challengeId: number, jurorKey: string,
+): void {
+  selections.delete(voteSelectionKey(challengeId, jurorKey));
 }
 
 /**
@@ -55,11 +72,25 @@ export function canExportInviteSecret(
   return Boolean(account && account.role === 'friend' && account.publicKey === beneficiary);
 }
 
+/**
+ * Invite links are bound to the contract they were minted for (payload v3
+ * carries `contract`). A link from a previous deployment — including every
+ * pre-v3 link, which has no contract field at all — names challenge ids
+ * that mean something else (or nothing) on the current contract, so it
+ * must be refused before any identity/challenge import happens.
+ */
+export function inviteMatchesContract(
+  raw: Record<string, unknown>, currentContractId: string,
+): boolean {
+  return typeof raw.contract === 'string' && raw.contract === currentContractId;
+}
+
 /** Invite payloads are untrusted input — bound every field before use. */
-export function sanitizeInvite(raw: Record<string, unknown>): {
-  cid: number; label: string; poolId?: string; goal: string;
+export function sanitizeInvite(raw: Record<string, unknown>, currentContractId: string): {
+  cid: number; contract: string; label: string; poolId?: string; goal: string;
   challengerLabel: string; proofPhoto: string; proofText: string;
 } | null {
+  if (!inviteMatchesContract(raw, currentContractId)) return null;
   const cid = Number(raw.cid);
   if (!Number.isInteger(cid) || cid < 1 || cid > 1_000_000_000) return null;
   const poolId = typeof raw.poolId === 'string' && /^\d{1,20}$/.test(raw.poolId)
@@ -71,6 +102,7 @@ export function sanitizeInvite(raw: Record<string, unknown>): {
     typeof v === 'string' ? v.slice(0, max) : '';
   return {
     cid,
+    contract: currentContractId,
     label: text(raw.label, 40) || 'Your friend',
     poolId,
     goal: text(raw.goal, 200),

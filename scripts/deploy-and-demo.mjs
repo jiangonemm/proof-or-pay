@@ -16,6 +16,10 @@ import {
 
 const ENV = new URL("../.env", import.meta.url).pathname;
 const record = { network: "testnet", poolId: Number(POOL_ID), txs: {} };
+try {
+  const prev = JSON.parse(readFileSync(new URL("../deployments/testnet.json", import.meta.url), "utf8"));
+  if (prev.contractId) record.previousContract = { contractId: prev.contractId, note: "superseded: appeal round removed (single 3-juror final verdict); old real case #15 abandoned on this contract", realCase: prev.realCase ?? null };
+} catch {}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const deployer = await loadOrCreateAccount(ENV, "DEPLOYER_SECRET");
@@ -41,6 +45,8 @@ record.txs.createContract = create.hash;
 record.contractId = typeof create.value === "string" ? create.value : null;
 if (!record.contractId) throw new Error("could not parse contract id: " + JSON.stringify(create.value));
 console.log("contract:", record.contractId);
+const writeRecord = () => writeFileSync(new URL("../deployments/testnet.json", import.meta.url), JSON.stringify(record, null, 2) + "\n");
+writeRecord();
 const C = record.contractId;
 
 // 2. Initialize with native XLM token
@@ -61,7 +67,7 @@ for (const p of pool) {
 const goal = "Post an AI video every day for 7 days — day 1 proof";
 const created = await sendTx(challenger, invoke(C, "create_challenge", [
   addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID), str(goal),
-  i128(20n * XLM), i128(2n * XLM), u64(3600), u64(20), u64(VOTE_WINDOW_SECS),
+  i128(20n * XLM), i128(2n * XLM), u64(3600), u64(VOTE_WINDOW_SECS),
   u64(3600), u64(3600),
 ]), "create challenge #1 (stake 20 + fee deposit 2 XLM)");
 record.txs.acceptChallenge = (await sendTx(beneficiary, invoke(C, "accept_challenge",
@@ -99,16 +105,16 @@ for (const v of votes) {
 }
 ch = await readContract(C, "get_challenge", [u64(id1)], challenger.publicKey());
 console.log("decided outcome (1=pass):", ch.outcome);
-console.log("waiting out 20s appeal window…");
-await sleep(25_000);
+console.log("verdict is final (no appeal) — settling immediately");
 const settled = await sendTx(deployer, invoke(C, "settle", [u64(id1)]), "settle challenge #1");
 record.txs.settle = settled.hash;
 record.challenge1 = { id: Number(id1), goal, code: ch.code, jury: ch.jury, outcome: ch.outcome };
+writeRecord();
 
 // 5. Challenge 2: no proof, expires, auto-pays beneficiary
 const created2 = await sendTx(challenger, invoke(C, "create_challenge", [
   addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
-  str("Gym at 6am tomorrow"), i128(10n * XLM), i128(1n * XLM), u64(15), u64(20),
+  str("Gym at 6am tomorrow"), i128(10n * XLM), i128(1n * XLM), u64(15),
   u64(VOTE_WINDOW_SECS), u64(3600), u64(3600),
 ]), "create challenge #2 (15s after accept, will expire)");
 record.txs.createChallenge2 = created2.hash;
@@ -116,17 +122,18 @@ const id2 = BigInt(created2.value);
 record.txs.acceptChallenge2 = (await sendTx(beneficiary, invoke(C, "accept_challenge",
   [addr(beneficiary.publicKey()), u64(id2)]), "beneficiary accepts challenge #2")).hash;
 console.log("waiting for challenge #2 to expire…");
-await sleep(20_000);
+await sleep(35_000); // ledger clock can lag wall clock; margin over 15s duration
 record.txs.settleExpired = (await sendTx(deployer, invoke(C, "settle", [u64(id2)]),
   "settle expired challenge #2 (auto-payout)")).hash;
 record.challenge2 = { id: Number(id2), outcome: "expired-paid" };
+writeRecord();
 
-// 6. Challenge 3: proof passes by default (no objection, no jury)
+// 6. Challenge 3: proof passes by default (no objection, no jury; 75s window = contract minimum 60s + margin)
 const created3 = await sendTx(challenger, invoke(C, "create_challenge", [
   addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
-  str("Read 30 pages tonight"), i128(10n * XLM), i128(1n * XLM), u64(3600), u64(20),
-  u64(VOTE_WINDOW_SECS), u64(3600), u64(15),
-]), "create challenge #3 (15s objection window)");
+  str("Read 30 pages tonight"), i128(10n * XLM), i128(1n * XLM), u64(3600),
+  u64(VOTE_WINDOW_SECS), u64(3600), u64(75),
+]), "create challenge #3 (75s objection window)");
 record.txs.createChallenge3 = created3.hash;
 const id3 = BigInt(created3.value);
 record.txs.acceptChallenge3 = (await sendTx(beneficiary, invoke(C, "accept_challenge",
@@ -136,16 +143,17 @@ const proof3 = `https://github.com/jiangonemm/proof-or-pay#proof-reading-code-${
 record.txs.submitProof3 = (await sendTx(challenger, invoke(C, "submit_proof", [
   addr(challenger.publicKey()), u64(id3), bytesN32(sha256(proof3)), str(proof3), str(ch3.code),
 ]), "submit proof #3")).hash;
-console.log("waiting out 15s objection window (no objection)…");
-await sleep(20_000);
+console.log("waiting out 75s objection window (no objection)…");
+await sleep(95_000); // 75s window + ledger-clock margin
 record.txs.settleDefaultPass = (await sendTx(deployer, invoke(C, "settle", [u64(id3)]),
   "settle challenge #3 (default pass, full refund)")).hash;
 record.challenge3 = { id: Number(id3), outcome: "default-pass" };
+writeRecord();
 
 // 7. Challenge 4: beneficiary declines, full refund
 const created4 = await sendTx(challenger, invoke(C, "create_challenge", [
   addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
-  str("No sugar for a week"), i128(10n * XLM), i128(1n * XLM), u64(3600), u64(20),
+  str("No sugar for a week"), i128(10n * XLM), i128(1n * XLM), u64(3600),
   u64(VOTE_WINDOW_SECS), u64(3600), u64(3600),
 ]), "create challenge #4 (will be declined)");
 record.txs.createChallenge4 = created4.hash;

@@ -9,7 +9,7 @@
  */
 
 // TODO(deploy): paste the deployed testnet contract id here (starts with "C", 56 chars).
-export const CONTRACT_ID = 'CDF4YLMXYUKUR4KZFMYOW5DHTBDHNZQ5ULA2PZDHHXNTTIHLJ2QTXHTA';
+export const CONTRACT_ID = 'CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU';
 
 // TODO(deploy): paste the native XLM Stellar Asset Contract id for testnet here.
 export const NATIVE_TOKEN_ID = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';

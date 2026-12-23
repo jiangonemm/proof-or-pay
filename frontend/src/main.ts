@@ -1,6 +1,6 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
-import { appealFeeInRewardPool, canExportInviteSecret, idemMatches, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, settlementKind } from './logic';
+import { canExportInviteSecret, clearVoteSelection, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
 import {
@@ -109,8 +109,7 @@ interface Challenge {
   proofHash: string;
   proofUri: string;
   proofText?: string; // caption/text submitted with the proof (rule-based AI checks the code here)
-  jury: string[]; // public keys
-  round: number;
+  jury: string[]; // public keys (3 jurors; their verdict is final)
   outcome: number; // 0 undecided 1 pass 2 fail
   votes: Record<string, VoteRecord>;
   example?: boolean;
@@ -118,17 +117,13 @@ interface Challenge {
   poolId?: string; // u64 as string (bigint-safe in localStorage)
   voteWindowSecs?: number;
   voteDeadline?: number | null; // ms epoch; settle unlocks after this even if not all revealed
-  appealWindowSecs?: number;
-  appealDeadline?: number | null; // ms epoch; loser may appeal until then, settle unlocks after
   votesSynced?: boolean; // votes below were read back from the chain
   durationSecs?: number; // proof time; the clock starts when the friend accepts
-  appealFeeXlm?: number; // fee paid by appellant into round-2 reward pool
   proofPhoto?: string; // data URL of the proof photo (browser-stored; hash anchored on-chain)
   objectionWindowSecs?: number;
   objectionDeadline?: number | null; // ms epoch; proof passes by default after this
   acceptDeadline?: number | null;
   invited?: boolean; // opened via a friend invite link on this device
-  appellant?: string; // who funded the appeal round (chain truth)
   photoHashOk?: boolean; // local photo re-hashed vs on-chain anchor (undefined = unchecked)
 }
 
@@ -153,7 +148,11 @@ interface State {
   idem: IdemRecord[]; // idempotency records for write ops (newest first)
 }
 
-const LS_KEY = 'proof-or-pay-v2';
+// v3: the no-appeal redeploy moved to a new contract, so challenges,
+// accounts and idempotency records saved against the old contract must not
+// carry over — a fresh key starts clean instead of resurrecting them.
+// (The language preference keeps its own separate key in i18n/index.ts.)
+const LS_KEY = 'proof-or-pay-v3';
 const statusLabel = (status: number): string => t(`status.${status}` as MessageKey);
 const STATUS_CLASS = ['open', 'proof', 'jury', 'decided', 'settled', 'expired', 'open', 'settled'];
 
@@ -177,14 +176,14 @@ function exampleChallenges(): Challenge[] {
       id: 9001, challenger: 'example-a', challengerLabel: 'Aiko (example)', beneficiary: 'example-b',
       beneficiaryLabel: 'Aiko’s friend', goal: 'Post today’s AI video before 9pm — one proof (example)',
       stakeXlm: 200, feeXlm: 9, deadline: now - 86400000, code: 'POP-7K2Q', status: 4,
-      proofHash: 'a1b2…example', proofUri: '', jury: [], round: 1, outcome: 1,
+      proofHash: 'a1b2…example', proofUri: '', jury: [], outcome: 1,
       votes: {}, example: true, createdAt: now - 2 * 86400000,
     },
     {
       id: 9002, challenger: 'example-c', challengerLabel: 'Marco (example)', beneficiary: 'example-d',
       beneficiaryLabel: 'Marco’s rival gym', goal: '5:30 AM run today. No snooze. (example)',
       stakeXlm: 150, feeXlm: 9, deadline: now - 3600000, code: 'POP-9X4M', status: 5,
-      proofHash: '', proofUri: '', jury: [], round: 1, outcome: 2,
+      proofHash: '', proofUri: '', jury: [], outcome: 2,
       votes: {}, example: true, createdAt: now - 86400000,
     },
   ];
@@ -207,6 +206,17 @@ function loadState(): State {
       if (!Array.isArray(merged.challenges) || !merged.challenges.length) merged.challenges = exampleChallenges();
       if (!Array.isArray(merged.txlog)) merged.txlog = [];
       if (!Array.isArray(merged.idem)) merged.idem = [];
+      // Saves from before the no-appeal rules carry round/appeal fields on
+      // each challenge — drop them so they can never drive UI or settle
+      // timing again. Everything else about the challenge is untouched.
+      for (const ch of merged.challenges) {
+        const legacy = ch as unknown as Record<string, unknown>;
+        delete legacy.round;
+        delete legacy.appealWindowSecs;
+        delete legacy.appealDeadline;
+        delete legacy.appealFeeXlm;
+        delete legacy.appellant;
+      }
       return merged;
     }
   } catch { /* corrupted storage -> start fresh */ }
@@ -217,7 +227,13 @@ let state: State = loadState();
 let busy = '';
 let demoStep = '';
 let demoError = ''; // human-readable setup failure; Retry resumes from saved progress
-let pendingVote: boolean | null = null;
+// Uncommitted picks keyed by challenge + juror identity: switching the
+// demo juror identity must neither lose a pick nor leak it to another juror.
+const pendingVotes: VoteSelections = new Map();
+// After a commit auto-selects the next uncommitted juror, remember who we
+// are prompting for so the jury card can say "pick for the next juror"
+// until they pick (the toast alone disappears in a few seconds).
+let pickNextJurorFor = '';
 let pendingPhoto = ''; // data URL chosen/generated for the next proof
 let pendingPhotoFor: number | null = null; // challenge the pending photo belongs to
 let toastTimer: number | undefined;
@@ -243,12 +259,10 @@ function invalidateBalances(): void {
 }
 
 // Demo timing / contract minimums (kept in sync with the contract).
-const APPEAL_WINDOW_SECS = 60; // long enough for a judge to read the verdict and actually click Appeal; settle unlocks after
 const VOTE_WINDOW_SECS = 600;
 const ACCEPT_WINDOW_SECS = 86400; // friend has 24h to accept (cross-device, real life)
 const OBJECTION_WINDOW_SECS = 600; // demo-shortened to 10 min so judges can watch it close; production would be hours
-const MIN_FEE_XLM = 1;
-const SETTLE_GRACE_MS = 6_000; // browser clock vs ledger timestamp skew (~3.6s seen in review): settle unlocks this long after the appeal deadline so clicking at 0:00 doesn't revert TooEarly (#18) // contract rejects verification fees below 1 XLM
+const MIN_FEE_XLM = 1; // contract rejects verification fees below 1 XLM
 
 const form = {
   goal: t('preset.1'),
@@ -348,7 +362,6 @@ function humanizeError(e: unknown, action: string): string {
   if (raw.includes('insufficient') || raw.includes('balance') || raw.includes('underfunded')) {
     return t('err.insufficient', { action });
   }
-  if (raw.includes('appeal')) return t('err.appeal', { action });
   if (raw.includes('deadline') || raw.includes('expired') || raw.includes('too late')) {
     return t('err.deadline', { action });
   }
@@ -669,7 +682,6 @@ async function refreshFromChain(ch: Challenge, background = false): Promise<bool
       ? await readJuryVotes(ch.id).catch(() => undefined) : undefined;
     // A read that started before a write finished describes the past.
     if (background && (busy || epoch !== writeEpoch)) return false;
-    if (Number(raw.round ?? ch.round) < ch.round) return false; // rounds never go back: a lagging node answered
     const num = (v: unknown, fallback: number): number =>
       v === undefined || v === null ? fallback : Number(v as bigint);
     ch.goal = String(raw.goal ?? ch.goal);
@@ -679,13 +691,6 @@ async function refreshFromChain(ch: Challenge, background = false): Promise<bool
     if (raw.code) ch.code = String(raw.code);
     ch.status = num(raw.status, ch.status);
     ch.outcome = num(raw.outcome, ch.outcome);
-    const round = num(raw.round, ch.round);
-    if (round !== ch.round) { // an appeal draws a new jury and empties the ballot box
-      ch.round = round;
-      ch.votes = {};
-      ch.votesSynced = false;
-      ch.appealDeadline = null;
-    }
     if (raw.duration_secs) ch.durationSecs = num(raw.duration_secs, 0);
     if (raw.proof_uri) ch.proofUri = String(raw.proof_uri);
     // scValToNative may return Buffer/Uint8Array/plain array depending on
@@ -710,22 +715,13 @@ async function refreshFromChain(ch: Challenge, background = false): Promise<bool
     if (raw.pool_id !== undefined && raw.pool_id !== null) ch.poolId = String(raw.pool_id);
     if (raw.vote_window_secs) ch.voteWindowSecs = num(raw.vote_window_secs, ch.voteWindowSecs ?? VOTE_WINDOW_SECS);
     if (raw.vote_deadline) ch.voteDeadline = num(raw.vote_deadline, 0) * 1000;
-    if (raw.appeal_fee) ch.appealFeeXlm = Number(stroopsToXlm(raw.appeal_fee as bigint));
-    if (raw.appeal_window_secs) ch.appealWindowSecs = num(raw.appeal_window_secs, ch.appealWindowSecs ?? APPEAL_WINDOW_SECS);
     if (raw.objection_window_secs) ch.objectionWindowSecs = num(raw.objection_window_secs, ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS);
     if (raw.proof_at && num(raw.proof_at, 0) > 0) {
       ch.objectionDeadline = (num(raw.proof_at, 0) + (ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS)) * 1000;
     }
     if (raw.accept_deadline) ch.acceptDeadline = num(raw.accept_deadline, 0) * 1000;
     if (raw.challenger) ch.challenger = String(raw.challenger);
-    ch.appellant = typeof raw.appellant === 'string' ? raw.appellant : undefined;
-    if (raw.decided_at && num(raw.decided_at, 0) > 0) {
-      // Chain truth: appeal deadline = decided_at + appeal_window_secs,
-      // exactly what the contract enforces — countdown matches the chain.
-      ch.appealDeadline = (num(raw.decided_at, 0) + (ch.appealWindowSecs ?? APPEAL_WINDOW_SECS)) * 1000;
-    } else if (ch.status === 3 && !ch.appealDeadline) {
-      ch.appealDeadline = Date.now() + (ch.appealWindowSecs ?? APPEAL_WINDOW_SECS) * 1000;
-    }
+    // DECIDED (3) is final and settleable immediately — no window to track.
     // Re-hash the local photo against the on-chain anchor: a swapped
     // photo in an invite link must show a warning, not pass silently.
     if (ch.proofPhoto && ch.proofHash && !/^0+$/.test(ch.proofHash)) {
@@ -895,7 +891,7 @@ async function startDemo(): Promise<void> {
 function resetDemo(): void {
   localStorage.removeItem(LS_KEY);
   state = freshState(); // poolId back to null — next Start demo generates a new pool
-  pendingVote = null;
+  pendingVotes.clear();
   pendingPhoto = ''; pendingPhotoFor = null;
   demoStep = '';
   demoError = '';
@@ -998,7 +994,7 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
       send: (opts) => chain.createChallenge(
         keypairOf(me), beneficiary, poolIdBigInt(), goal,
         xlmToStroops(stake), xlmToStroops(fee),
-        durationSecs, APPEAL_WINDOW_SECS, VOTE_WINDOW_SECS, ACCEPT_WINDOW_SECS, OBJECTION_WINDOW_SECS, opts,
+        durationSecs, VOTE_WINDOW_SECS, ACCEPT_WINDOW_SECS, OBJECTION_WINDOW_SECS, opts,
       ),
       simulate: () => state.nextLocalId,
     });
@@ -1023,11 +1019,10 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
       beneficiaryLabel: beneficiary === state.counterparty ? 'Your friend' : labelFor(beneficiary), goal, stakeXlm: stake, feeXlm: fee,
       deadline: Date.now() + durationSecs * 1000,
       code: `POP-${randomCode()}`,
-      status: 0, proofHash: '', proofUri: '', jury: [], round: 1, outcome: 0,
+      status: 0, proofHash: '', proofUri: '', jury: [], outcome: 0,
       votes: {}, createdAt: Date.now(),
       poolId: state.poolId ?? undefined,
       voteWindowSecs: VOTE_WINDOW_SECS, voteDeadline: null,
-      appealWindowSecs: APPEAL_WINDOW_SECS, appealDeadline: null,
       objectionWindowSecs: OBJECTION_WINDOW_SECS, objectionDeadline: null,
       acceptDeadline: Date.now() + ACCEPT_WINDOW_SECS * 1000,
       durationSecs,
@@ -1194,7 +1189,6 @@ async function objectToProof(ch: Challenge): Promise<void> {
     ch.jury = Array.isArray(value) && value.length ? (value as string[]).map(String) : ch.jury;
     ch.status = 2;
     ch.voteDeadline = Date.now() + (ch.voteWindowSecs ?? VOTE_WINDOW_SECS) * 1000;
-    ch.appealDeadline = null;
     if (!ch.jury.includes(state.actingJuror)) state.actingJuror = ch.jury[0] ?? '';
     save();
     await refreshFromChain(ch);
@@ -1222,7 +1216,10 @@ function inviteLink(ch: Challenge): string {
   const beneficiaryAccount = accountByKey(ch.beneficiary);
   const exportSecret = canExportInviteSecret(beneficiaryAccount, ch.beneficiary);
   const payload: Record<string, unknown> = {
-    v: 2, cid: ch.id,
+    // v3 binds the link to this contract: after a redeploy, old links are
+    // refused on import instead of pointing at a same-numbered challenge
+    // on a different contract.
+    v: 3, contract: CONTRACT_ID, cid: ch.id,
     beneficiary: ch.beneficiary,
     challenger: ch.challenger,
     label: beneficiaryAccount?.label ?? ch.beneficiaryLabel,
@@ -1260,9 +1257,19 @@ async function importInvite(): Promise<boolean> {
   try {
     const json = decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))));
     const p = JSON.parse(json) as Record<string, unknown>;
-    const clean = sanitizeInvite(p);
-    if (!clean) throw new Error('malformed invite');
-    // Secret invites (v1/v2): the secret must belong to the named
+    const clean = sanitizeInvite(p, CONTRACT_ID);
+    if (!clean) {
+      // A link minted for another contract (or a pre-v3 link with no
+      // contract at all) is expired, not merely unreadable — say so, and
+      // import nothing: no friend identity, no juror keys, no challenge.
+      if (!inviteMatchesContract(p, CONTRACT_ID)) {
+        logTx({ label: 'invite import', status: 'err', detail: 'invite link expired: contract mismatch' });
+        toast(t('invite.expiredToast'), true);
+        return false;
+      }
+      throw new Error('malformed invite');
+    }
+    // Secret invites (v3): the secret must belong to the named
     // beneficiary. Secret-free watch links name the beneficiary address;
     // that party acts with a key already on their device.
     let beneficiary = '';
@@ -1300,7 +1307,7 @@ async function importInvite(): Promise<boolean> {
         challengerLabel: clean.challengerLabel === 'You' ? 'Your friend' : clean.challengerLabel,
         beneficiary, beneficiaryLabel: accountByKey(beneficiary) ? 'You (the friend)' : clean.label,
         goal: clean.goal, stakeXlm: 0, feeXlm: 0, deadline: 0,
-        code: '', status: 0, proofHash: '', proofUri: '', jury: [], round: 1, outcome: 0,
+        code: '', status: 0, proofHash: '', proofUri: '', jury: [], outcome: 0,
         votes: {}, createdAt: Date.now(), poolId: clean.poolId,
         invited: true, proofPhoto: clean.proofPhoto || undefined, proofText: clean.proofText || undefined,
       };
@@ -1396,11 +1403,12 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-async function commitVote(ch: Challenge, jurorKey: string, vote: boolean): Promise<void> {
+/** True only when this call actually landed the commit (not a no-op). */
+async function commitVote(ch: Challenge, jurorKey: string, vote: boolean): Promise<boolean> {
   const juror = accountByKey(jurorKey);
-  if (!juror) { toast(t('toast.notDemoJuror'), true); return; }
+  if (!juror) { toast(t('toast.notDemoJuror'), true); return false; }
   const existing = ch.votes[jurorKey];
-  if (existing?.commitHash && !existing.pending) return; // already committed — idempotent no-op
+  if (existing?.commitHash && !existing.pending) return false; // already committed — idempotent no-op
   // Persist salt+hash BEFORE sending. A retry after an ambiguous failure
   // must reuse this exact commitment: a fresh salt would revert with
   // AlreadyCommitted on-chain and could never be revealed.
@@ -1419,7 +1427,7 @@ async function commitVote(ch: Challenge, jurorKey: string, vote: boolean): Promi
   }
   const commitHash = rec.commitHash as string;
   const res = await runIdempotentTx({
-    op: 'commit_vote', target: `challenge:${ch.id}:round:${ch.round}:juror:${jurorKey}`,
+    op: 'commit_vote', target: `challenge:${ch.id}:juror:${jurorKey}`,
     fingerprint: `commit=${commitHash}`,
     label: t('log.commitLabel', { name: juror.label, id: ch.id }),
     checkOnChain: async () => {
@@ -1439,8 +1447,10 @@ async function commitVote(ch: Challenge, jurorKey: string, vote: boolean): Promi
     simulate: () => undefined,
   });
   rec.pending = false;
+  clearVoteSelection(pendingVotes, ch.id, jurorKey);
   save();
   markIdemSynced(res.idemKey);
+  return true;
 }
 
 async function revealVote(ch: Challenge, jurorKey: string): Promise<void> {
@@ -1451,7 +1461,7 @@ async function revealVote(ch: Challenge, jurorKey: string): Promise<void> {
     return;
   }
   const res = await runIdempotentTx({
-    op: 'reveal_vote', target: `challenge:${ch.id}:round:${ch.round}:juror:${jurorKey}`,
+    op: 'reveal_vote', target: `challenge:${ch.id}:juror:${jurorKey}`,
     fingerprint: `vote=${rec.vote ? 'pass' : 'fail'}`,
     label: t('log.revealLabel', { name: juror.label, id: ch.id, verdict: rec.vote ? 'PASS' : 'FAIL' }),
     checkOnChain: async () => {
@@ -1486,18 +1496,8 @@ function maybeDecide(ch: Challenge): void {
   if (ch.jury.length > 0 && revealed.length === ch.jury.length) {
     const passes = revealed.filter((v) => v?.vote).length;
     ch.outcome = passes * 2 > revealed.length ? 1 : 2;
-    if (ch.status < 3) ch.status = 3;
-    if (!ch.appealDeadline) {
-      ch.appealDeadline = Date.now() + (ch.appealWindowSecs ?? APPEAL_WINDOW_SECS) * 1000;
-    }
+    if (ch.status < 3) ch.status = 3; // final verdict — settleable right away
   }
-}
-
-/** The side that lost the verdict — the only side the contract lets appeal. */
-function loserAccount(ch: Challenge): Account | undefined {
-  if (ch.outcome === 1) return accountByKey(ch.beneficiary); // pass: beneficiary loses
-  if (ch.outcome === 2) return accountByKey(ch.challenger); // fail: challenger loses
-  return undefined;
 }
 
 async function settle(ch: Challenge): Promise<void> {
@@ -1515,7 +1515,7 @@ async function settle(ch: Challenge): Promise<void> {
     for (let attempt = 0; ; attempt++) {
       try {
         res = await runIdempotentTx({
-      op: 'settle', target: `challenge:${ch.id}:round:${ch.round}`,
+      op: 'settle', target: `challenge:${ch.id}`,
       fingerprint: `challenge=${ch.id}`,
       label: `settle(#${ch.id})`,
       checkOnChain: async () => {
@@ -1589,64 +1589,6 @@ async function settle(ch: Challenge): Promise<void> {
   }
 }
 
-async function appeal(ch: Challenge): Promise<void> {
-  if (busy) return;
-  // Only the losing side may appeal, and only an account this browser holds
-  // the key for can actually sign it in the demo.
-  const appellant = loserAccount(ch);
-  if (!appellant) {
-    toast(ch.outcome === 1 ? t('toast.appealOnlyBeneficiary') : t('toast.appealOnlyLoser'), true);
-    return;
-  }
-  if (ch.round >= 2) { toast(t('toast.appealFinal'), true); return; }
-  if (ch.appealDeadline && Date.now() > ch.appealDeadline) {
-    toast(t('toast.appealClosed'), true);
-    return;
-  }
-  busy = 'appeal';
-  render();
-  try {
-    const fromRound = ch.round;
-    const res = await runIdempotentTx({
-      op: 'appeal', target: `challenge:${ch.id}:round:${fromRound}`,
-      fingerprint: `appellant=${appellant.publicKey} fee=${ch.feeXlm}`,
-      label: t('log.appealLabel', { id: ch.id, name: displayLabel(appellant.label), fee: ch.feeXlm, round: ch.round + 1 }),
-      meta: { fromRound },
-      checkOnChain: async (rec) => {
-        const raw = (await chain.getChallenge(appellant.publicKey, ch.id)) as Record<string, unknown>;
-        const jury = Array.isArray(raw.jury) ? raw.jury.map(String) : [];
-        return Number(raw.round) > Number(rec.meta?.fromRound ?? fromRound)
-          ? { done: true, value: jury }
-          : { done: false };
-      },
-      send: (opts) => chain.appeal(keypairOf(appellant), ch.id, xlmToStroops(ch.feeXlm), opts),
-      simulate: () => undefined,
-    });
-    ch.round += 1;
-    ch.appealFeeXlm = ch.feeXlm;
-    ch.appellant = appellant.publicKey;
-    ch.votes = {};
-    ch.outcome = 0;
-    ch.jury = Array.isArray(res.value) && res.value.length
-      ? (res.value as string[]).map(String)
-      : shuffle(jurorAccounts().filter((j) => j.publicKey !== ch.beneficiary && j.publicKey !== ch.challenger).map((j) => j.publicKey)).slice(0, 7);
-    ch.status = 2;
-    ch.voteDeadline = Date.now() + (ch.voteWindowSecs ?? VOTE_WINDOW_SECS) * 1000;
-    ch.appealDeadline = null;
-    state.actingJuror = ch.jury[0] ?? '';
-    save();
-    await refreshFromChain(ch);
-    markIdemSynced(res.idemKey);
-    toast(t('toast.appealAccepted', { round: ch.round }));
-  } catch (e) {
-    logTx({ label: 'appeal', status: 'err', detail: String(e) });
-    toast(humanizeError(e, t('action.appeal')), true);
-  } finally {
-    busy = '';
-    render();
-  }
-}
-
 /** Proof was submitted as a photo (only its hash is on-chain), not as a link. */
 const isPhotoProof = (ch: Challenge): boolean => ch.proofUri.startsWith('pop-photo://');
 /** Photo and caption travel in the invite link, so a friend's device may only have the hash. */
@@ -1714,8 +1656,8 @@ async function autoReveal(ch: Challenge): Promise<void> {
       }
     }
     if (ch.status === 3) toast(ch.outcome === 1
-      ? t('toast.majorityPass', { secs: APPEAL_WINDOW_SECS })
-      : t('toast.majorityFail', { secs: APPEAL_WINDOW_SECS }));
+      ? t('toast.majorityPass')
+      : t('toast.majorityFail'));
   } catch (e) {
     logTx({ label: 'autopilot reveal', status: 'err', detail: String(e) });
     toast(humanizeError(e, t('action.autoReveal')), true);
@@ -1729,7 +1671,7 @@ async function autoReveal(ch: Challenge): Promise<void> {
 // ---------------------------------------------------------------------------
 // 30-second replay — real historical testnet transactions, zero chain calls.
 // Data hardcoded from deployments/testnet.json (challenge #1 pass 2-1 with
-// code ASPP, challenge #2 timeout payout). Judges who don't want to wait
+// code U5XF, challenge #2 timeout payout). Judges who don't want to wait
 // for Friendbot + registrations can watch the whole loop land, hash by
 // hash, and click through to stellar.expert. It cannot fail: no wallet,
 // no RPC, no simulation — just the receipts.
@@ -1760,33 +1702,33 @@ function replaySteps(): ReplayStep[] {
     ({ label: `${fn} · ${t('replay.juror', { n })}`, hash });
   return [
     step(1, '🔥', 'var(--lime)', [
-      { label: 'create_challenge #1', hash: 'be399a8b90f983757b0215ff061c6056758c32801245bfad67c0594aa7654c11' },
-      { label: `accept_challenge #1 (${t('role.friendPlain').toLowerCase()})`, hash: '6862bb2898fb7db6147533c5cbaafbad7186243a4fc62cac1d0a83c9d41dd09c' },
+      { label: 'create_challenge #1', hash: '15733e8819f038cb3c0cdc64de080d208eb39bda93ce7565f4e076dc715578e1' },
+      { label: `accept_challenge #1 (${t('role.friendPlain').toLowerCase()})`, hash: 'dbac967f37fb1dbec22744aa7067ee426a726851404055e62dce1d73fbfb25e7' },
     ]),
     step(2, '📸', 'var(--cyan)', [
-      { label: 'submit_proof #1', hash: '469de0d26d6eff02a154716e6d0a3c76a1ec8643045ba81b67f4d398dfb39ae1' },
+      { label: 'submit_proof #1', hash: '169df4a112554f811308469a776086d561fa6645863c0461a2dc7f4ffa4ab9a1' },
     ]),
     step(3, '🙋', 'var(--pink)', [
-      { label: 'object_to_proof #1', hash: 'eb0ded193cca0c2c5253115333a629dc90c653cf9fc9d56a276870ed05387c02' },
+      { label: 'object_to_proof #1', hash: '6859d7a015d468d11adc3da2df8d89e7206d542315a70cc0b43a898d0ea4257c' },
     ]),
     step(4, '🔒', 'var(--paper2)', [
-      jurorTx('commit_vote', 1, '62af970335bb8117273eac78632ffea3351fecd04eaf7d3d1251c72f632db89d'),
-      jurorTx('commit_vote', 2, '8fabfe5bf7391782a4d17620b15791a8656735a5b02ad7a5ed969ffb37f94b8e'),
-      jurorTx('commit_vote', 3, 'cea8d8f8cffab01cb80c8189bc5ba670f15bd85009302893db3c5c5ed4283891'),
+      jurorTx('commit_vote', 1, 'd5cea61ab6423591cca5cc4f8054d9541c9dfc6e023581e4ae4de60347d8281b'),
+      jurorTx('commit_vote', 2, '90fc755e91f49be846bf9ec90f3b23c6264720eb7df03b09ffa407ebe7ba95e5'),
+      jurorTx('commit_vote', 3, '11243f5cb7de4ec8a31768f63183184e9699a39735a13febcab1bc25b2b341e9'),
     ]),
     step(5, '🔓', '#d9d0ff', [
-      jurorTx('reveal_vote', 1, '24c43cdc1864b79e4ea67f78008056cf31e075241255722b456ddbee7c23b7cd'),
-      jurorTx('reveal_vote', 2, 'a62871fdbc5e8fe23c8201b26a314ca5c52542f71e549781076ce0d7a0358c34'),
-      jurorTx('reveal_vote', 3, '9b3695f172883ae39fcbc9df2d10c16dcc5b11477dd4bdb528d44b49bc7be30c'),
+      jurorTx('reveal_vote', 1, '68fe4ddb0f598a50db0b2f3080abfda547e9761880d953bbf701c5d64d9bd245'),
+      jurorTx('reveal_vote', 2, '857229f4722cacccc6f3f4240b21d9af93b1ca2368f0b026c8657431a3608315'),
+      jurorTx('reveal_vote', 3, '82e59b41b16f3c74fcca84f4d91a16c11adcc0f482286d453b6a43a7e24b238a'),
     ]),
     step(6, '🏁', 'var(--lime)', [
-      { label: 'settle #1', hash: 'c0432fb4f450a0671097dc4bcee989d9bbbc073466a312488aaba3cbda975726' },
+      { label: 'settle #1', hash: '7992e5f359434006134049896e9734fd91f2d4fce4c9d1d910d86a9d3d83f541' },
     ]),
     step(7, '⏰', 'var(--paper2)', [
-      { label: 'create_challenge #2', hash: 'c83c5eb0c6e388a3eba87a1c6f6e8ff2541933fbcda21c95f3beee96beb44440' },
+      { label: 'create_challenge #2', hash: '2b6c1b79d906a18a4d4fd60a938352f4aff90925b63b369baecd3f1e403fd42c' },
     ]),
     step(8, '💸', '#ffb3a3', [
-      { label: 'settle #2', hash: 'f448235244c9abd618fa41ee1b4f92c7e373a636ea721e8971cd60cf8930f915' },
+      { label: 'settle #2', hash: '34a202e1d128a7d4eb9ab28e0b5fdd0b63485cab5170fc9ce3259afbc848c214' },
     ]),
   ];
 }
@@ -2008,8 +1950,8 @@ const fmtNum = (n: number): string => (Math.round(n * 100) / 100).toString();
 
 function moneyFlowHtml(ch: Challenge): string {
   // Mirror the contract's settle_decided math exactly: reward pool =
-  // verification fee + 5% slashes (minority + non-revealing jurors)
-  // + appeal fee in round 2, split equally among majority jurors
+  // the loser's verification-fee deposit + 5% slashes (minority +
+  // non-revealing jurors), split equally among majority jurors
   // (division remainder to the first majority juror).
   const majorityKeys = ch.jury.filter((k) => {
     const rec = ch.votes[k];
@@ -2022,27 +1964,19 @@ function moneyFlowHtml(ch: Challenge): string {
   const slashTotal = !splitKnown ? 0 : ch.jury
     .filter((k) => !majorityKeys.includes(k))
     .reduce((sum, k) => sum + (accountByKey(k)?.stakeXlm ?? 0) * 0.05, 0);
-  const appealFee = ch.round >= 2 ? (ch.appealFeeXlm ?? ch.feeXlm) : 0;
-  // Loser pays the jury: only the ultimate loser's fee deposit (+ their
-  // appeal deposit if they appealed and still lost) funds the pool.
-  const appealInPool = appealFeeInRewardPool({
-    round: ch.round, outcome: ch.outcome, appellant: ch.appellant,
-    challenger: ch.challenger, beneficiary: ch.beneficiary,
-  });
-  const loserDeposit = ch.feeXlm + (appealInPool ? appealFee : 0);
-  const appealNote = ch.round >= 2 && !appealInPool ? t('money.appealRefunded', { amount: fmtNum(appealFee) }) : '';
-  const rewardPool = loserDeposit + slashTotal;
+  // Loser pays the jury: the loser's fee deposit funds the pool (the
+  // winner's matching deposit refunds). Both sides posted feeXlm.
+  const rewardPool = ch.feeXlm + slashTotal;
   const fmt = fmtNum;
   const perJuror = majorityKeys.length ? rewardPool / majorityKeys.length : 0;
   const breakdown = [
     t('money.breakdownLoser', { amount: fmt(ch.feeXlm) }),
     slashTotal ? t('money.breakdownSlash', { amount: fmt(slashTotal) }) : '',
-    appealInPool ? t('money.breakdownAppeal', { amount: fmt(appealFee) }) : '',
   ].filter(Boolean).join(' + ');
   const feeNode = splitKnown && majorityKeys.length
     ? `<div class="node"><div class="who">${t('money.poolSplit', { breakdown, n: majorityKeys.length })}</div><div class="amt">${t('money.each', { amount: fmt(perJuror) })}</div></div>`
     : ch.jury.length
-      ? `<div class="node"><div class="who">${t('money.poolUnknown', { appeal: appealInPool ? t('money.poolUnknownAppeal') : '' })}</div><div class="amt">${t('money.paidOnChain')}</div></div>`
+      ? `<div class="node"><div class="who">${t('money.poolUnknown')}</div><div class="amt">${t('money.paidOnChain')}</div></div>`
       : '';
   const kind = settlementKind({ status: ch.status, outcome: ch.outcome, juryCount: ch.jury.length, localRevealed: revealedCount });
   if (kind === 'expired') {
@@ -2073,7 +2007,6 @@ function moneyFlowHtml(ch: Challenge): string {
         <div class="node" style="background:var(--lime)"><div class="who">${slashTotal
           ? t('money.backToStakeFeeSlash', { name: esc(displayLabel(ch.challengerLabel)) })
           : t('money.backToStakeFeeNoSlash', { name: esc(displayLabel(ch.challengerLabel)) })}</div><div class="amt">+${fmt(ch.stakeXlm + ch.feeXlm + slashTotal)} XLM</div></div>
-        ${appealFee ? `<div class="node"><div class="who">${t('money.appealFeeBack')}</div><div class="amt">+${fmt(appealFee)} XLM</div></div>` : ''}
       </div>
       <p class="small muted">${t('money.noVotesSub')}</p>`;
   }
@@ -2096,7 +2029,7 @@ function moneyFlowHtml(ch: Challenge): string {
         ${feeNode}
       </div>
       <p class="small muted">${t('money.passSub', {
-        breakdown: splitKnown ? t('money.breakdownParen', { breakdown }) : '', appealNote })}</p>`;
+        breakdown: splitKnown ? t('money.breakdownParen', { breakdown }) : '' })}</p>`;
   }
   return `<div class="verdict fail">${t('money.failTitle')}</div>
     <div class="flow">
@@ -2106,7 +2039,7 @@ function moneyFlowHtml(ch: Challenge): string {
       ${feeNode}
     </div>
     <p class="small muted">${t('money.failSub', { name: esc(displayLabel(ch.beneficiaryLabel)),
-      breakdown: splitKnown ? t('money.breakdownParen', { breakdown }) : '', appealNote })}</p>`;
+      breakdown: splitKnown ? t('money.breakdownParen', { breakdown }) : '' })}</p>`;
 }
 
 function proofHtml(ch: Challenge): string {
@@ -2243,8 +2176,10 @@ function activeChallengeHtml(): string {
     const votableHere = ch.jury.some((k) => accountByKey(k) && (!ch.votes[k]?.commitHash || ch.votes[k]?.pending));
     const revealableHere = ch.jury.some((k) => ch.votes[k]?.saltHex && !ch.votes[k]?.revealed);
     const majorityNeeded = Math.floor(jurySize / 2) + 1;
+    // This identity's own uncommitted pick (null = not picked yet).
+    const pendingVote = getVoteSelection(pendingVotes, ch.id, acting);
     actionHtml = `
-      <h3>${t('jury.title', { round: ch.round })}</h3>
+      <h3>${t('jury.title')}</h3>
       <div class="jury-row">${ch.jury.map((k) => jurorCardHtml(ch, k)).join('')}</div>
       ${ch.voteDeadline ? `<p class="hint">${t('jury.voteDeadline', {
         urgent: voteExpired ? 'urgent' : '', deadline: ch.voteDeadline,
@@ -2259,15 +2194,17 @@ function activeChallengeHtml(): string {
           ${ch.jury.map((k) => `<option value="${esc(k)}" ${k === acting ? 'selected' : ''}>${esc(labelFor(k))}${accountByKey(k)?.kind === 1 ? t('jury.aiSuffix') : ''}</option>`).join('')}
         </select>
         ${!actingRec?.commitHash ? `
+          ${pickNextJurorFor === acting && pendingVote === null && busy !== 'commit'
+            ? `<p class="hint" role="status" style="margin-top:12px">${t('jury.pickNext', { name: esc(labelFor(acting)) })}</p>` : ''}
           <div class="vote-row">
-            <button class="vote-btn pass ${pendingVote === true ? 'picked' : ''}" data-action="pick-vote" data-vote="pass" ${busy ? 'disabled' : ''}>${t('jury.pickPass')}</button>
-            <button class="vote-btn fail ${pendingVote === false ? 'picked' : ''}" data-action="pick-vote" data-vote="fail" ${busy ? 'disabled' : ''}>${t('jury.pickFail')}</button>
+            <button class="vote-btn pass ${pendingVote === true ? 'picked' : ''}" data-action="pick-vote" data-vote="pass" aria-pressed="${pendingVote === true}" ${busy ? 'disabled' : ''}>${pendingVote === true ? `<span class="picked-mark">${t('jury.picked')}</span>` : ''}${t('jury.pickPass')}</button>
+            <button class="vote-btn fail ${pendingVote === false ? 'picked' : ''}" data-action="pick-vote" data-vote="fail" aria-pressed="${pendingVote === false}" ${busy ? 'disabled' : ''}>${pendingVote === false ? `<span class="picked-mark">${t('jury.picked')}</span>` : ''}${t('jury.pickFail')}</button>
           </div>
-          <button class="btn ink" data-action="commit" ${busy || pendingVote === null ? 'disabled' : ''}>${t('jury.commit')}</button>
+          <button class="btn ink" data-action="commit" ${busy || pendingVote === null ? 'disabled' : ''}>${busy === 'commit' ? `<span class="spin">◌</span> ${t('jury.submitting')}` : pendingVote === null ? t('jury.pickFirst') : t('jury.commit')}</button>
           <p class="hint">${t('jury.commitHint')}</p>`
         : actingRec.pending ? `
           <p class="sub" style="margin-top:12px">${t('jury.commitPending', { name: esc(labelFor(acting)) })}</p>
-          <button class="btn ink" data-action="commit" ${busy ? 'disabled' : ''}>${busy === 'commit' ? `<span class="spin">◌</span> ${t('jury.checkingChain')}` : t('jury.commitRetry')}</button>`
+          <button class="btn ink" data-action="commit" ${busy ? 'disabled' : ''}>${busy === 'commit' ? `<span class="spin">◌</span> ${t('jury.submitting')}` : t('jury.commitRetry')}</button>`
  : !actingRec.revealed && !actingRec.saltHex ? `
           <p class="sub" style="margin-top:12px">${t('jury.otherDeviceReveal', { name: esc(labelFor(acting)) })}</p>`
         : !actingRec.revealed ? `
@@ -2288,30 +2225,15 @@ function activeChallengeHtml(): string {
       <p class="hint">${t('jury.progress', { committed, revealed, total: jurySize, needed: majorityNeeded })}</p>
       ${inviteHtml(ch)}`;
   } else if (ch.status === 3) {
-    // Only round 1 can be appealed (contract reverts AlreadyAppealed #17
-    // in round 2) and round-2 settle is immediate — no second window.
-    const appealOpen = Boolean(ch.round === 1 && ch.appealDeadline && now <= ch.appealDeadline);
-    const settleGraceUntil = ch.round === 1 && ch.appealDeadline ? ch.appealDeadline + SETTLE_GRACE_MS : 0;
-    const settleWaiting = Boolean(settleGraceUntil && now > (ch.appealDeadline ?? 0) && now <= settleGraceUntil);
-    const appellant = loserAccount(ch);
-    const loserName = ch.outcome === 1 ? displayLabel(ch.beneficiaryLabel)
-      : mine ? t('decided.youChallenger') : displayLabel(ch.challengerLabel);
+    // The 3 jurors' verdict is final — no second round, settle right away.
     actionHtml = `
-      <h3>${t('decided.title', { round: ch.round })}</h3>
+      <h3>${t('decided.title')}</h3>
       <div class="jury-row">${ch.jury.map((k) => jurorCardHtml(ch, k)).join('')}</div>
       <div class="verdict ${ch.outcome === 1 ? 'pass' : 'fail'}">${ch.outcome === 1 ? t('decided.majorityPass') : t('decided.majorityFail')}</div>
-      ${appealOpen && ch.appealDeadline ? `<p class="hint">${t('decided.appealWindow', {
-        deadline: ch.appealDeadline, left: fmtCountdown(ch.appealDeadline - now), loser: esc(loserName) })}</p>` : ''}
       <div style="display:flex;gap:12px;flex-wrap:wrap">
-        <button class="btn ${ch.outcome === 1 ? 'lime' : 'coral'} big" data-action="settle" ${busy || appealOpen || settleWaiting ? 'disabled' : ''}>${busy === 'settle' ? `<span class="spin">◌</span> ${t('common.settling')}` : appealOpen ? t('decided.settleAfterWindow') : settleWaiting ? t('decided.waitingChainClock') : t('decided.settle')}</button>
-        ${appealOpen && appellant ? `<button class="btn" data-action="appeal" ${busy ? 'disabled' : ''}>${t('decided.appealAs', { name: esc(displayLabel(appellant.label)), fee: ch.feeXlm })}</button>` : ''}
+        <button class="btn ${ch.outcome === 1 ? 'lime' : 'coral'} big" data-action="settle" ${busy ? 'disabled' : ''}>${busy === 'settle' ? `<span class="spin">◌</span> ${t('common.settling')}` : t('decided.settle')}</button>
       </div>
-      <p class="hint">${appealOpen
-        ? appellant
-          ? t('decided.hintAppealable', { name: esc(displayLabel(appellant.label)), round: ch.round + 1 })
-          : t('decided.hintNotAppealable', { loser: esc(loserName) })
-        : ch.round >= 2 ? t('decided.hintFinal')
-          : settleWaiting ? t('decided.hintGrace') : t('decided.hintClosed')}</p>`;
+      <p class="hint">${t('decided.hintFinal')}</p>`;
   } else if (isTerminal(ch.status)) {
     actionHtml = `
       ${ch.jury.length ? `<div class="jury-row">${ch.jury.map((k) => jurorCardHtml(ch, k)).join('')}</div>` : ''}
@@ -2326,7 +2248,7 @@ function activeChallengeHtml(): string {
     <div class="ch-head">
       <div>
         <div class="mono small muted">${esc(t('arena.challengeMeta', {
-          id: ch.id, example: ch.example ? t('arena.exampleMeta') : '', round: ch.round }))}</div>
+          id: ch.id, example: ch.example ? t('arena.exampleMeta') : '' }))}</div>
         <div class="ch-goal">${esc(displayGoal(ch))}</div>
       </div>
       <span class="status ${STATUS_CLASS[ch.status]}">${statusLabel(ch.status)}</span>
@@ -2340,7 +2262,6 @@ function activeChallengeHtml(): string {
       <div class="cell"><div class="k">${t('arena.challenger')}</div><div class="v mono">${esc(shortAddr(ch.challenger))}</div></div>
       <div class="cell"><div class="k">${t('arena.proofCode')}</div><div class="v mono">${esc(ch.code)}</div></div>
       ${ch.status === 2 && ch.voteDeadline ? `<div class="cell"><div class="k">${t('arena.voteDeadline')}</div><div class="v countdown ${now > ch.voteDeadline ? 'urgent' : ''}" data-countdown="${ch.voteDeadline}">${fmtCountdown(ch.voteDeadline - now)}</div></div>` : ''}
-      ${ch.status === 3 && ch.round === 1 && ch.appealDeadline ? `<div class="cell"><div class="k">${t('arena.appealWindow')}</div><div class="v countdown" data-countdown="${ch.appealDeadline}">${fmtCountdown(ch.appealDeadline - now)}</div></div>` : ''}
     </div>
     ${[2, 3, 4, 5].includes(ch.status) && ch.proofHash && !/^0+$/.test(ch.proofHash) ? proofHtml(ch) : ''}
     ${actionFirst ? '' : actionHtml}
@@ -2661,18 +2582,40 @@ document.addEventListener('click', (ev) => {
       case 'object': if (ch) await objectToProof(ch); break;
       case 'copy-invite': if (ch) await copyInvite(ch); break;
       case 'demo-photo': if (ch) { pendingPhoto = generateDemoPhoto(ch); pendingPhotoFor = ch.id; if (!form.proofCaption) form.proofCaption = t('proof.captionPlaceholder', { code: ch.code }); render(); toast(t('proof.demoCardToast')); } break;
-      case 'pick-vote': pendingVote = target.dataset.vote === 'pass'; render(); break;
+      case 'pick-vote':
+        if (ch && state.actingJuror) {
+          setVoteSelection(pendingVotes, ch.id, state.actingJuror, target.dataset.vote === 'pass');
+          if (pickNextJurorFor === state.actingJuror) pickNextJurorFor = '';
+        }
+        render();
+        break;
       case 'commit': {
         const rec = ch && state.actingJuror ? ch.votes[state.actingJuror] : undefined;
-        const vote = rec?.pending ? rec.vote : pendingVote;
+        const vote = rec?.pending ? rec.vote : (ch ? getVoteSelection(pendingVotes, ch.id, state.actingJuror) : null);
         if (ch && state.actingJuror && vote !== null && vote !== undefined) {
+          const committer = state.actingJuror;
+          pickNextJurorFor = '';
           busy = 'commit'; render();
           try {
-            await commitVote(ch, state.actingJuror, vote);
-            toast(t('toast.committed', { name: labelFor(state.actingJuror) }));
-            pendingVote = null;
-            const next = ch.jury.find((k) => !ch.votes[k]?.commitHash || ch.votes[k]?.pending);
-            if (next) state.actingJuror = next;
+            const landed = await commitVote(ch, committer, vote);
+            // Only a commit that actually landed advances to the next
+            // juror. Prefer one who still has to pick (prompt for them);
+            // a juror whose commit is merely unconfirmed needs a retry,
+            // not a pick, so they get selected without the pick prompt.
+            const nextPick = landed
+              ? ch.jury.find((k) => k !== committer && !ch.votes[k]?.commitHash)
+              : undefined;
+            const nextPending = landed && !nextPick
+              ? ch.jury.find((k) => k !== committer && ch.votes[k]?.pending)
+              : undefined;
+            if (nextPick) {
+              state.actingJuror = nextPick;
+              pickNextJurorFor = nextPick;
+              toast(t('toast.committedNext', { name: labelFor(committer), next: labelFor(nextPick) }));
+            } else if (landed) {
+              if (nextPending) state.actingJuror = nextPending;
+              toast(t('toast.committed', { name: labelFor(committer) }));
+            }
             save();
           } catch (e) {
             logTx({ label: 'commit_vote', status: 'err', detail: String(e) });
@@ -2695,14 +2638,12 @@ document.addEventListener('click', (ev) => {
         break;
       case 'auto-commit': if (ch) await autoCommit(ch); break;
       case 'auto-reveal': if (ch) await autoReveal(ch); break;
-      case 'appeal': if (ch) await appeal(ch); break;
       case 'settle': if (ch) await settle(ch); break;
       case 'select-challenge': {
         const id = Number(target.dataset.id);
         state.activeChallengeId = id;
         const sel = state.challenges.find((c) => c.id === id);
         if (sel && sel.jury.length && !sel.jury.includes(state.actingJuror)) state.actingJuror = sel.jury[0];
-        pendingVote = null;
         pendingPhoto = ''; pendingPhotoFor = null;
         form.proofCaption = ''; form.proofUri = '';
         save(); render();
@@ -2732,8 +2673,7 @@ document.addEventListener('input', (ev) => {
   const field = el.dataset?.field;
   if (!field) return;
   if (field === 'actingJuror') {
-    state.actingJuror = el.value;
-    pendingVote = null;
+    state.actingJuror = el.value; // picks are per-identity; switching keeps them
     invalidateBalances();
     save(); render();
     return;
@@ -2765,14 +2705,12 @@ window.setInterval(() => {
   if (!ch || ch.example) return;
   // Re-render once when a clock crosses zero so the right button appears:
   // proof deadline -> settle payout; vote deadline -> settle with revealed
-  // votes; appeal window -> settle unlocks.
+  // votes. A decided verdict needs no clock: it settles immediately.
   const crossings: [boolean, string, string][] = [
     [ch.status === 6 && now > ch.deadline, `${ch.id}:proof`, t('sync.proofDeadline')],
     [ch.status === 1 && Boolean(ch.objectionDeadline && now > ch.objectionDeadline), `${ch.id}:objection`, t('sync.objectionClosed')],
     [ch.status === 0 && Boolean(ch.acceptDeadline && now > ch.acceptDeadline), `${ch.id}:accept`, t('sync.acceptClosed')],
-    [ch.status === 2 && Boolean(ch.voteDeadline && now > ch.voteDeadline), `${ch.id}:vote:${ch.round}`, t('sync.voteDeadline')],
-    [ch.status === 3 && ch.round === 1 && Boolean(ch.appealDeadline && now > ch.appealDeadline && now <= ch.appealDeadline + SETTLE_GRACE_MS), `${ch.id}:appeal:${ch.round}`, t('sync.appealClosedGrace')],
-    [ch.status === 3 && Boolean(!ch.appealDeadline || ch.round >= 2 || now > ch.appealDeadline + SETTLE_GRACE_MS), `${ch.id}:settle-ready:${ch.round}`, t('sync.settleUnlocked')],
+    [ch.status === 2 && Boolean(ch.voteDeadline && now > ch.voteDeadline), `${ch.id}:vote`, t('sync.voteDeadline')],
   ];
   for (const [crossed, key, msg] of crossings) {
     if (crossed && expiryRenderedFor !== key) {
@@ -2799,16 +2737,16 @@ async function syncChallengesFromChain(includeTerminal = false): Promise<void> {
   try {
     let changed = false;
     for (const ch of open) {
-      const view = (): string => JSON.stringify([ch.outcome, ch.round, ch.jury, ch.deadline, ch.proofHash, ch.beneficiary, ch.appellant,
+      const view = (): string => JSON.stringify([ch.outcome, ch.jury, ch.deadline, ch.proofHash, ch.beneficiary,
         ch.jury.map((k) => [ch.votes[k]?.commitHash, ch.votes[k]?.pending, ch.votes[k]?.revealed])]);
       const before = view();
-      const { status, round } = ch;
+      const { status } = ch;
       await refreshFromChain(ch, true);
       if (ch.status !== status || before !== view()) changed = true;
-      if (ch.status !== status || ch.round !== round) {
-        if (ch.status === 0 || ch.status === 3) continue; // nothing to announce
+      if (ch.status !== status) {
+        if (ch.status === 0) continue; // nothing to announce
         if (ch.status === 1) toast(t('sync.proofIn', { id: ch.id }));
-        else if (ch.round >= 2 && ch.status === 2) toast(t('sync.appealFiled', { id: ch.id, n: ch.jury.length }));
+        else if (ch.status === 3) toast(t('sync.settleUnlocked'));
         else if (ch.status === 6) toast(t('sync.friendAccepted', { id: ch.id, code: ch.code }));
         else if (ch.status === 2) toast(t('sync.friendObjected', { id: ch.id }));
         else if (isTerminal(ch.status)) toast(t('sync.settled', { id: ch.id, status: statusLabel(ch.status) }));
@@ -2901,10 +2839,9 @@ async function recoverPendingCreates(): Promise<boolean> {
               beneficiary: String(rec.meta?.beneficiary), beneficiaryLabel: labelFor(String(rec.meta?.beneficiary)),
               goal: String(rec.meta?.goal),
               stakeXlm: Number(rec.meta?.stakeStroops) / 1e7, feeXlm: Number(rec.meta?.feeStroops ?? 0) / 1e7,
-              deadline: 0, code: '', status: 0, proofHash: '', proofUri: '', jury: [], round: 1,
+              deadline: 0, code: '', status: 0, proofHash: '', proofUri: '', jury: [],
               outcome: 0, votes: {}, createdAt: rec.createdAt, poolId: String(rec.meta?.poolId ?? ''),
               voteWindowSecs: VOTE_WINDOW_SECS, voteDeadline: null,
-              appealWindowSecs: APPEAL_WINDOW_SECS, appealDeadline: null,
               objectionWindowSecs: OBJECTION_WINDOW_SECS, objectionDeadline: null,
               acceptDeadline: null,
             };

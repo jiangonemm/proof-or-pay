@@ -32,7 +32,7 @@ for (let attempt = 1; attempt <= 6 && !record; attempt++) {
   const created = await sendTx(challenger, invoke(CONTRACT_ID, "create_challenge", [
     addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
     str("Gym at 6am — AI juror on duty"), i128(15n * XLM), i128(2n * XLM),
-    u64(3600), u64(10), u64(120), u64(3600), u64(3600),
+    u64(3600), u64(120), u64(3600), u64(3600),
   ]), `create challenge (attempt ${attempt})`);
   const id = BigInt(created.value);
   await sendTx(beneficiary, invoke(CONTRACT_ID, "accept_challenge",
@@ -74,7 +74,7 @@ for (let attempt = 1; attempt <= 6 && !record; attempt++) {
   }
   ch = await readContract(CONTRACT_ID, "get_challenge", [u64(id)], challenger.publicKey());
   console.log("decided outcome (1=pass):", ch.outcome);
-  await sleep(15_000); // 10s appeal window
+  // verdict is final (no appeal): settle immediately
   record.settle = (await sendTx(deployer, invoke(CONTRACT_ID, "settle", [u64(id)]), "settle AI-juror challenge")).hash;
   record.outcome = ch.outcome;
 }

@@ -147,9 +147,21 @@ input:focus,select:focus,textarea:focus{box-shadow:var(--shadow-sm);background:#
 /* vote buttons */
 .vote-row{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0}
 .vote-btn{border:var(--line);padding:18px;font-family:var(--font-display);text-transform:uppercase;
-  font-size:1.2rem;box-shadow:var(--shadow-sm);background:#fff}
-.vote-btn.pass:hover,.vote-btn.pass.picked{background:var(--lime)}
-.vote-btn.fail:hover,.vote-btn.fail.picked{background:var(--coral);color:#fff}
+  font-size:1.2rem;box-shadow:var(--shadow-sm);background:#fff;position:relative}
+/* Hover is only a pale tint — it must never look like a made pick. The
+   picked state is full-strength colour + thick outline + raised shadow +
+   a ✓ badge (rendered by main.ts), so "green under my cursor" can't be
+   mistaken for "selected" while the commit button is still disabled. */
+.vote-btn.pass:hover:not(.picked){background:#efffb8}
+.vote-btn.fail:hover:not(.picked){background:#ffd9d2}
+.vote-btn.pass.picked{background:var(--lime)}
+.vote-btn.fail.picked{background:var(--coral);color:#fff}
+.vote-btn.picked{outline:5px solid var(--ink);outline-offset:3px;
+  transform:translate(-2px,-2px);box-shadow:8px 8px 0 var(--ink)}
+.vote-btn:focus-visible{outline:4px dashed var(--violet);outline-offset:3px}
+.vote-btn .picked-mark{display:block;width:fit-content;margin:0 auto 8px;background:var(--ink);color:var(--lime);
+  font-family:var(--font-body);font-weight:800;font-size:.8rem;text-transform:none;
+  border:2px solid var(--ink);border-radius:999px;padding:2px 12px}
 .vote-btn small{display:block;font-family:var(--font-body);font-weight:600;font-size:.78rem;text-transform:none;margin-top:4px}
 
 /* money flow */

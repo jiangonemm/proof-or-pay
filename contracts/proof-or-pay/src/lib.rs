@@ -23,15 +23,38 @@
 //! non-voters are slashed; if nobody revealed, all deposits and the
 //! stake are refunded and the jury is slashed to the challenger. No
 //! proof before the deadline means automatic payout to the
-//! beneficiary. The losing side may appeal once to a 7-juror round;
-//! the appellant's appeal-fee deposit likewise only pays the jury if
-//! the appellant ultimately loses.
+//! beneficiary.
+//!
+//! There is no appeal: the single 3-juror round is final, and a
+//! decided challenge is immediately settleable — no waiting window.
+//! That is an honest finality tradeoff: a wrong or unlucky jury
+//! (e.g. 2-1 against honest proof) cannot be overturned by a larger
+//! round. In exchange, settlement is fast and the mechanism stays
+//! simple, which fits small, friend-watched stakes where the watcher
+//! is trusted in the first place; larger stakes would want an appeal
+//! round.
 //!
 //! Pools (`pool_id`) are fully isolated: verifiers bond into one pool
 //! (at least [`MIN_BOND`]) and a challenge only draws from its own
 //! pool, so unrelated visitors can never be drawn into — or stall —
 //! someone else's challenge. The demo gives each visitor a private
 //! pool for convenience; production is one public pool.
+//!
+//! Parameter caps (`create_challenge`, violations reject with
+//! `InvalidAmount`): the jury-fee deposit must be at least
+//! [`MIN_FEE`], at most the stake itself — so the beneficiary's
+//! matching objection deposit never exceeds the stake at risk, and a
+//! challenger cannot price the friend out of objecting by setting an
+//! outsized fee — and at most [`MAX_FEE`] (10,000 XLM) in absolute
+//! terms. Time windows are likewise bounded so funds cannot be locked
+//! or rushed unreasonably: `duration_secs` at most
+//! [`MAX_DURATION_SECS`] (365 days), `accept_window_secs` at most
+//! [`MAX_ACCEPT_WINDOW_SECS`] (30 days), and both
+//! `objection_window_secs` and `vote_window_secs` between 60 seconds
+//! and 7 days ([`MIN_OBJECTION_WINDOW_SECS`]..=[`MAX_OBJECTION_WINDOW_SECS`],
+//! [`MIN_VOTE_WINDOW_SECS`]..=[`MAX_VOTE_WINDOW_SECS`]) — long enough
+//! for a human friend/juror to react, short enough that settlement
+//! cannot be stalled for weeks.
 //!
 //! Honest limitations (testnet MVP): jury randomness uses Soroban's
 //! built-in PRNG whose seed is public; a mainnet deployment should use
@@ -65,10 +88,9 @@ pub const OUTCOME_FAIL: u32 = 2;
 pub const KIND_HUMAN: u32 = 0;
 pub const KIND_AI_AGENT: u32 = 1;
 
-/// Minimum verifier pool before a jury can be drawn (round 1).
+/// Minimum verifier pool before a jury can be drawn.
 pub const MIN_POOL: u32 = 5;
 pub const JURY_SIZE: u32 = 3;
-pub const APPEAL_JURY_SIZE: u32 = 7;
 /// Slash for jurors who vote against the final outcome or never reveal:
 /// 5% of bonded stake, redistributed to majority jurors (or to the
 /// challenger when nobody revealed).
@@ -76,8 +98,27 @@ pub const SLASH_BPS: i128 = 500;
 /// Minimum verification fee: 1 XLM in stroops. Keeps juror rewards
 /// meaningful and spam challenges costly.
 pub const MIN_FEE: i128 = 10_000_000;
+/// Maximum jury-fee deposit: 10,000 XLM in stroops. The fee is also
+/// capped at the stake itself in `create_challenge`, so the
+/// beneficiary's matching objection deposit never exceeds the stake
+/// at risk — a challenger cannot set a fee so high the friend cannot
+/// afford to object.
+pub const MAX_FEE: i128 = 100_000_000_000;
 /// Minimum verifier bond per registration: 1 XLM in stroops.
 pub const MIN_BOND: i128 = 10_000_000;
+/// Longest commitment duration: 365 days.
+pub const MAX_DURATION_SECS: u64 = 365 * 86_400;
+/// Longest window for the beneficiary to accept: 30 days.
+pub const MAX_ACCEPT_WINDOW_SECS: u64 = 30 * 86_400;
+/// Shortest objection window: 60 seconds, so the beneficiary has a
+/// real chance to object before proof passes by default.
+pub const MIN_OBJECTION_WINDOW_SECS: u64 = 60;
+/// Longest objection window: 7 days.
+pub const MAX_OBJECTION_WINDOW_SECS: u64 = 7 * 86_400;
+/// Shortest jury vote window: 60 seconds.
+pub const MIN_VOTE_WINDOW_SECS: u64 = 60;
+/// Longest jury vote window: 7 days.
+pub const MAX_VOTE_WINDOW_SECS: u64 = 7 * 86_400;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -97,9 +138,6 @@ pub enum Error {
     NoCommit = 12,
     BadReveal = 13,
     AlreadyRevealed = 14,
-    AppealWindowClosed = 15,
-    NotLosingParty = 16,
-    AlreadyAppealed = 17,
     TooEarly = 18,
     VerifierNotFound = 19,
     InvalidKind = 20,
@@ -129,11 +167,11 @@ pub struct Challenge {
     pub goal: String,
     pub stake: i128,
     /// Jury-fee deposit locked by the challenger at creation. Refunded
-    /// unless the challenger ultimately loses a convened jury, in
+    /// unless the challenger loses the convened jury, in
     /// which case it pays the majority jurors.
     pub fee: i128,
     /// Matching jury-fee deposit posted by the beneficiary when they
-    /// object; refunded unless the beneficiary ultimately loses.
+    /// object; refunded unless the beneficiary loses.
     pub objection_fee: i128,
     /// Proof deadline; set when the beneficiary accepts
     /// (accept time + `duration_secs`), 0 before acceptance.
@@ -142,25 +180,18 @@ pub struct Challenge {
     pub accept_deadline: u64,
     pub objection_window_secs: u64,
     pub proof_at: u64,
-    pub appeal_window_secs: u64,
     /// Seconds jurors have to commit + reveal once assigned.
     pub vote_window_secs: u64,
-    /// Absolute vote deadline for the current round
-    /// (assignment/appeal time + `vote_window_secs`); 0 before assignment.
+    /// Absolute vote deadline (assignment time + `vote_window_secs`);
+    /// 0 before assignment.
     pub vote_deadline: u64,
     pub code: String,
     pub status: u32,
     pub proof_hash: BytesN<32>,
     pub proof_uri: String,
     pub jury: Vec<Address>,
-    pub round: u32,
     pub outcome: u32,
     pub decided_at: u64,
-    pub appeal_fee: i128,
-    /// Who funded the appeal round (the round-1 loser). Needed to refund
-    /// the appeal fee if the appeal jury never reveals a vote, since the
-    /// round-1 outcome is cleared when the appeal starts.
-    pub appellant: Option<Address>,
 }
 
 #[contracttype]
@@ -332,10 +363,10 @@ fn slash_juror(env: &Env, pool_id: u64, juror: &Address) -> i128 {
 
 /// Settle a challenge whose outcome is decided (`pass`), whether by a
 /// full reveal or by the revealed majority after the vote deadline:
-/// stake to the winner; verification fee + slashed bonds (+ appeal fee
-/// in round 2) split among majority jurors; minority, non-committing
-/// and committed-but-unrevealed jurors are slashed. Final: status
-/// becomes SETTLED and no (further) appeal is possible.
+/// stake to the winner; the loser's fee deposit + slashed bonds split
+/// among majority jurors; minority, non-committing and
+/// committed-but-unrevealed jurors are slashed. Final: the single jury
+/// round's verdict stands and status becomes SETTLED.
 fn settle_decided(env: &Env, ch: &mut Challenge, pass: bool) {
     let token = token_client(env);
     let contract = env.current_contract_address();
@@ -374,31 +405,14 @@ fn settle_decided(env: &Env, ch: &mut Challenge, pass: bool) {
         }
     }
 
-    // Loser pays the jury: the ultimate loser's fee deposit(s) fund
-    // the reward pool; the winner's deposits are refunded.
+    // Loser pays the jury: the loser's fee deposit funds the reward
+    // pool; the winner's deposit is refunded. On a pass the objecting
+    // beneficiary lost (objection fee pays, challenger's fee returns);
+    // on a fail the challenger lost (fee pays, objection fee returns).
     let (loser_deposit, winner_refund, refund_to) = if pass {
-        // Beneficiary objected and lost.
-        let mut loser = ch.objection_fee;
-        let mut refund = ch.fee;
-        if ch.round == 2 {
-            if ch.appellant.as_ref() == Some(&ch.beneficiary) {
-                loser += ch.appeal_fee;
-            } else {
-                refund += ch.appeal_fee;
-            }
-        }
-        (loser, refund, ch.challenger.clone())
+        (ch.objection_fee, ch.fee, ch.challenger.clone())
     } else {
-        let mut loser = ch.fee;
-        let mut refund = ch.objection_fee;
-        if ch.round == 2 {
-            if ch.appellant.as_ref() == Some(&ch.challenger) {
-                loser += ch.appeal_fee;
-            } else {
-                refund += ch.appeal_fee;
-            }
-        }
-        (loser, refund, ch.beneficiary.clone())
+        (ch.fee, ch.objection_fee, ch.beneficiary.clone())
     };
     if winner_refund > 0 {
         token.transfer(&contract, &refund_to, &winner_refund);
@@ -425,10 +439,9 @@ fn settle_decided(env: &Env, ch: &mut Challenge, pass: bool) {
 
 /// Settle a challenge whose jury revealed no votes at all before the
 /// vote deadline. Nobody judged the proof, so the challenger is made
-/// whole: stake + fee refunded (in an appeal round the appeal fee goes
-/// back to the appellant, i.e. the round-1 loser who funded it), and
-/// the whole jury is slashed 5% with the proceeds paid to the
-/// challenger as compensation — nothing stays stranded in the
+/// whole: stake + fee refunded, the beneficiary's objection fee
+/// refunded, and the whole jury is slashed 5% with the proceeds paid
+/// to the challenger as compensation — nothing stays stranded in the
 /// contract. Outcome is recorded as PASS purely in the refund sense
 /// (the challenger's money returns); it is not a judgment on the proof.
 fn settle_no_votes(env: &Env, ch: &mut Challenge) {
@@ -447,14 +460,6 @@ fn settle_no_votes(env: &Env, ch: &mut Challenge) {
     if ch.objection_fee > 0 {
         token.transfer(&contract, &ch.beneficiary, &ch.objection_fee);
     }
-    if ch.round == 2 && ch.appeal_fee > 0 {
-        let appellant = ch
-            .appellant
-            .clone()
-            .unwrap_or_else(|| ch.challenger.clone());
-        token.transfer(&contract, &appellant, &ch.appeal_fee);
-    }
-
     ch.outcome = OUTCOME_PASS; // refund semantics, see doc comment
     ch.status = STATUS_SETTLED;
     save_challenge(env, ch);
@@ -540,13 +545,19 @@ impl ProofOrPay {
     }
 
     /// Create a commitment challenge against `pool_id`. Locks stake +
-    /// jury-fee deposit (at least [`MIN_FEE`]) and issues the system
-    /// code the proof must contain. The challenge is inert until the
-    /// beneficiary accepts within `accept_window_secs`; the proof
-    /// deadline is then accept time + `duration_secs`. After proof,
-    /// the beneficiary has `objection_window_secs` to object before
-    /// the proof passes by default. `vote_window_secs` is how long a
-    /// convened jury has to commit and reveal.
+    /// jury-fee deposit (at least [`MIN_FEE`], at most the stake and
+    /// at most [`MAX_FEE`]) and issues the system code the proof must
+    /// contain. The challenge is inert until the beneficiary accepts
+    /// within `accept_window_secs` (at most
+    /// [`MAX_ACCEPT_WINDOW_SECS`]); the proof deadline is then accept
+    /// time + `duration_secs` (at most [`MAX_DURATION_SECS`]). After
+    /// proof, the beneficiary has `objection_window_secs`
+    /// ([`MIN_OBJECTION_WINDOW_SECS`]..=[`MAX_OBJECTION_WINDOW_SECS`])
+    /// to object before the proof passes by default.
+    /// `vote_window_secs`
+    /// ([`MIN_VOTE_WINDOW_SECS`]..=[`MAX_VOTE_WINDOW_SECS`]) is how
+    /// long a convened jury has to commit and reveal. Out-of-range
+    /// parameters reject with `InvalidAmount` before any transfer.
     pub fn create_challenge(
         env: Env,
         challenger: Address,
@@ -556,7 +567,6 @@ impl ProofOrPay {
         stake: i128,
         fee: i128,
         duration_secs: u64,
-        appeal_window_secs: u64,
         vote_window_secs: u64,
         accept_window_secs: u64,
         objection_window_secs: u64,
@@ -565,7 +575,22 @@ impl ProofOrPay {
         if beneficiary == challenger {
             return Err(Error::InvalidParty);
         }
-        if stake <= 0 || fee < MIN_FEE || duration_secs == 0 || vote_window_secs == 0 || accept_window_secs == 0 || objection_window_secs == 0 {
+        // Sane caps (see module docs): fee <= stake keeps the
+        // objector's matching deposit within the stake at risk, and
+        // the time bounds keep funds from being locked or rushed.
+        if stake <= 0
+            || fee < MIN_FEE
+            || fee > stake
+            || fee > MAX_FEE
+            || duration_secs == 0
+            || duration_secs > MAX_DURATION_SECS
+            || accept_window_secs == 0
+            || accept_window_secs > MAX_ACCEPT_WINDOW_SECS
+            || objection_window_secs < MIN_OBJECTION_WINDOW_SECS
+            || objection_window_secs > MAX_OBJECTION_WINDOW_SECS
+            || vote_window_secs < MIN_VOTE_WINDOW_SECS
+            || vote_window_secs > MAX_VOTE_WINDOW_SECS
+        {
             return Err(Error::InvalidAmount);
         }
         token_client(&env).transfer(
@@ -596,7 +621,6 @@ impl ProofOrPay {
             accept_deadline: env.ledger().timestamp() + accept_window_secs,
             objection_window_secs,
             proof_at: 0,
-            appeal_window_secs,
             vote_window_secs,
             vote_deadline: 0,
             code: issue_code(&env),
@@ -604,11 +628,8 @@ impl ProofOrPay {
             proof_hash: BytesN::from_array(&env, &[0u8; 32]),
             proof_uri: String::from_str(&env, ""),
             jury: Vec::new(&env),
-            round: 1,
             outcome: OUTCOME_UNDECIDED,
             decided_at: 0,
-            appeal_fee: 0,
-            appellant: None,
         };
         save_challenge(&env, &ch);
         env.events()
@@ -706,7 +727,7 @@ impl ProofOrPay {
 
     /// The beneficiary objects to the proof within the objection
     /// window — the only way a jury convenes. Posts a jury-fee
-    /// deposit matching the challenger's (`fee`); the ultimate
+    /// deposit matching the challenger's (`fee`); the
     /// loser's deposit pays the jury, the winner's is refunded.
     /// Draws 3 jurors from the pool excluding both parties and starts
     /// the vote clock. The draw happens before the deposit is taken,
@@ -790,9 +811,9 @@ impl ProofOrPay {
     /// Blind vote, phase 2: reveal, by the vote deadline. The hash is
     /// recomputed bound to this juror and challenge, so a commitment
     /// copied from someone else cannot be revealed. When every juror
-    /// has revealed, the outcome is decided (majority) and the appeal
-    /// window opens; otherwise `settle` after the vote deadline decides
-    /// by the revealed majority.
+    /// has revealed, the outcome is decided (majority), final, and
+    /// immediately settleable; otherwise `settle` after the vote
+    /// deadline decides by the revealed majority.
     pub fn reveal_vote(
         env: Env,
         verifier: Address,
@@ -858,72 +879,6 @@ impl ProofOrPay {
         Ok(())
     }
 
-    /// The losing side may appeal once, funding a fresh 7-juror round
-    /// drawn from the same pool (both parties excluded). The appeal fee
-    /// pays the larger jury for its work at settlement, and the vote
-    /// clock restarts.
-    pub fn appeal(
-        env: Env,
-        appellant: Address,
-        challenge_id: u64,
-        appeal_fee: i128,
-    ) -> Result<Vec<Address>, Error> {
-        appellant.require_auth();
-        let mut ch = load_challenge(&env, challenge_id)?;
-        if ch.status != STATUS_DECIDED {
-            return Err(Error::WrongStatus);
-        }
-        if ch.round >= 2 {
-            return Err(Error::AlreadyAppealed);
-        }
-        if env.ledger().timestamp() > ch.decided_at + ch.appeal_window_secs {
-            return Err(Error::AppealWindowClosed);
-        }
-        let loser = if ch.outcome == OUTCOME_PASS {
-            &ch.beneficiary
-        } else {
-            &ch.challenger
-        };
-        if appellant != *loser {
-            return Err(Error::NotLosingParty);
-        }
-        if appeal_fee <= 0 {
-            return Err(Error::InvalidAmount);
-        }
-        // Draw before taking the fee: needs 7 eligible candidates in
-        // the pool after excluding both parties.
-        let jury = draw_jury(
-            &env,
-            ch.pool_id,
-            &ch.challenger,
-            &ch.beneficiary,
-            APPEAL_JURY_SIZE,
-        )?;
-        token_client(&env).transfer(
-            &appellant,
-            &env.current_contract_address(),
-            &appeal_fee,
-        );
-        ch.jury = jury.clone();
-        ch.round = 2;
-        ch.appeal_fee = appeal_fee;
-        ch.appellant = Some(appellant);
-        ch.outcome = OUTCOME_UNDECIDED;
-        ch.status = STATUS_JURY_ASSIGNED;
-        ch.vote_deadline = env.ledger().timestamp() + ch.vote_window_secs;
-        save_challenge(&env, &ch);
-        // Fresh vote boxes for the appeal round.
-        env.storage()
-            .persistent()
-            .remove(&DataKey::Commits(challenge_id));
-        env.storage()
-            .persistent()
-            .remove(&DataKey::Reveals(challenge_id));
-        env.events()
-            .publish((symbol_short!("appeal"), challenge_id), jury.clone());
-        Ok(jury)
-    }
-
     /// Final settlement. Anyone may call it once its conditions hold:
     /// - Never accepted by the accept deadline: full refund.
     /// - Proof in and objection window over with no objection: proof
@@ -932,13 +887,15 @@ impl ProofOrPay {
     ///   beneficiary, fee deposit refunded. Automatic, no chasing.
     /// - Jury assigned and vote deadline passed with some votes still
     ///   missing: the revealed majority decides (tie = fail);
-    ///   majority jurors split fee + slashes (+ appeal fee in round
-    ///   2); minority / non-committing / unrevealed jurors are slashed
+    ///   majority jurors split the loser's fee deposit + slashes;
+    ///   minority / non-committing / unrevealed jurors are slashed
     ///   5%, reputation -2. If nobody revealed, the challenger is
-    ///   refunded stake + fee (+ appeal fee back to the appellant)
-    ///   and the whole jury's slash goes to the challenger.
-    /// - Decided by full reveal and appeal window over (or appeal
-    ///   round decided): same payout as the revealed-majority path.
+    ///   refunded stake + fee, the objection fee returns to the
+    ///   beneficiary, and the whole jury's slash goes to the
+    ///   challenger.
+    /// - Decided by full reveal: final (no appeal) and immediately
+    ///   settleable, no waiting window; same payout as the
+    ///   revealed-majority path.
     pub fn settle(env: Env, challenge_id: u64) -> Result<u32, Error> {
         let mut ch = load_challenge(&env, challenge_id)?;
         let now = env.ledger().timestamp();
@@ -1026,9 +983,8 @@ impl ProofOrPay {
         if ch.status != STATUS_DECIDED {
             return Err(Error::WrongStatus);
         }
-        if ch.round == 1 && now <= ch.decided_at + ch.appeal_window_secs {
-            return Err(Error::TooEarly);
-        }
+        // Decided is final and immediately settleable: no appeal, no
+        // waiting window.
         let pass = ch.outcome == OUTCOME_PASS;
         settle_decided(&env, &mut ch, pass);
         Ok(ch.outcome)

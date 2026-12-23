@@ -9,11 +9,11 @@ import {
   loadOrCreateAccount, sendTx, invoke, readContract,
 } from "./lib.mjs";
 
-const CONTRACT_ID = "CDF4YLMXYUKUR4KZFMYOW5DHTBDHNZQ5ULA2PZDHHXNTTIHLJ2QTXHTA";
 const ENV = new URL("../.env", import.meta.url).pathname;
 const DEPLOY = new URL("../deployments/testnet.json", import.meta.url).pathname;
 const record = JSON.parse(readFileSync(DEPLOY, "utf8"));
-if (record.realCase) {
+const CONTRACT_ID = record.contractId;
+if (record.realCase && record.realCase.contractId === CONTRACT_ID) {
   console.log("real case already created:", JSON.stringify(record.realCase, null, 2));
   process.exit(0);
 }
@@ -34,17 +34,17 @@ if (balBefore < 200) throw new Error("balance too low; top up via friendbot firs
 const goal = "Submit Proof or Pay to Stellar Hacks before Dec 30 — or pay my friend";
 const stakeXlm = 100n;
 const feeXlm = 10n; // jury-fee deposit, 10% of stake (loser pays)
-const deadlineUtc = Date.UTC(2026, 11, 29, 20, 0, 0) / 1000; // 2026-12-30 05:00 KST
+const deadlineUtc = Date.UTC(2026, 11, 28, 12, 0, 0) / 1000; // 2026-12-28 21:00 KST proof deadline (Lumi timing: settled before Dec 29 video)
 const durationSecs = BigInt(deadlineUtc - Math.floor(Date.now() / 1000));
-const appealWindowSecs = 3600n;      // 1h to appeal a jury verdict
+// No appeal: one 3-juror round is the final verdict.
 const voteWindowSecs = 86400n;       // jurors get 24h to commit+reveal
-const acceptWindowSecs = 172800n;    // Daisy has 48h to accept
-const objectionWindowSecs = 86400n;  // Daisy has 24h to object to proof
+const acceptWindowSecs = 86400n;     // Daisy has 24h to accept
+const objectionWindowSecs = 21600n;  // Daisy has 6h to object, so it can settle Dec 29 before the video
 
 const created = await sendTx(challenger, invoke(CONTRACT_ID, "create_challenge", [
   addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID), str(goal),
   i128(stakeXlm * XLM), i128(feeXlm * XLM), u64(durationSecs),
-  u64(appealWindowSecs), u64(voteWindowSecs), u64(acceptWindowSecs),
+  u64(voteWindowSecs), u64(acceptWindowSecs),
   u64(objectionWindowSecs),
 ]), `create real case (stake ${stakeXlm} + fee deposit ${feeXlm} XLM)`);
 const id = BigInt(created.value);
@@ -52,7 +52,7 @@ const ch = await readContract(CONTRACT_ID, "get_challenge", [u64(id)], challenge
 const balAfter = await balanceXlm(challenger.publicKey());
 
 const payload = {
-  v: 1, cid: Number(id), secret: beneficiary.secret(), label: "Daisy (friend)",
+  v: 3, contract: CONTRACT_ID, cid: Number(id), beneficiary: beneficiary.publicKey(), challenger: challenger.publicKey(), secret: beneficiary.secret(), label: "Daisy (friend)",
   poolId: String(POOL_ID), goal, challengerLabel: "JIANG",
   proofPhoto: "", proofText: "",
 };
@@ -70,8 +70,8 @@ record.realCase = {
   acceptWindowSecs: Number(acceptWindowSecs),
   objectionWindowSecs: Number(objectionWindowSecs),
   voteWindowSecs: Number(voteWindowSecs),
-  appealWindowSecs: Number(appealWindowSecs),
-  proofDeadlineNote: "duration runs from Daisy's accept time; sized so prompt acceptance lands the deadline at 2026-12-30 05:00 KST",
+  contractId: CONTRACT_ID,
+  proofDeadlineNote: "duration runs from Daisy's accept time; sized so prompt acceptance lands the proof deadline at 2026-12-28 21:00 KST, 6h objection window, settleable Dec 29 for the video; goal (submit before Dec 30) unchanged",
   createdAtUtc: new Date().toISOString(),
 };
 writeFileSync(DEPLOY, JSON.stringify(record, null, 2) + "\n");

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  appealFeeInRewardPool, canExportInviteSecret, idemMatches,
-  isBadSequenceError, pendingCreateRecoveryState, sanitizeInvite, settlementKind,
+  canExportInviteSecret, clearVoteSelection, getVoteSelection, idemMatches,
+  inviteMatchesContract, isBadSequenceError, pendingCreateRecoveryState,
+  sanitizeInvite, setVoteSelection, settlementKind,
 } from '../src/logic.ts';
 
 test('A3: settled FAIL with no local votes is fail, never refunded', () => {
@@ -21,13 +22,31 @@ test('A4: only the beneficiary friend secret may be exported', () => {
 });
 
 test('invite payload is bounded and photo is image-only', () => {
-  assert.equal(sanitizeInvite({ cid: -1 }), null);
-  assert.equal(sanitizeInvite({ cid: 1.5 }), null);
-  const ok = sanitizeInvite({ cid: 15, poolId: '42', goal: 'x'.repeat(500), proofPhoto: 'javascript:alert(1)', proofText: 'y'.repeat(900) });
+  const contract = 'CCURRENT';
+  assert.equal(sanitizeInvite({ cid: -1, contract }, contract), null);
+  assert.equal(sanitizeInvite({ cid: 1.5, contract }, contract), null);
+  const ok = sanitizeInvite({ cid: 15, contract, poolId: '42', goal: 'x'.repeat(500), proofPhoto: 'javascript:alert(1)', proofText: 'y'.repeat(900) }, contract);
+  assert.equal(ok.contract, contract);
   assert.equal(ok.goal.length, 200);
   assert.equal(ok.proofPhoto, '');
   assert.equal(ok.proofText.length, 500);
-  assert.equal(sanitizeInvite({ cid: 1, poolId: 'evil' }).poolId, undefined);
+  assert.equal(sanitizeInvite({ cid: 1, contract, poolId: 'evil' }, contract).poolId, undefined);
+});
+
+test('invite links are bound to the current contract (v3)', () => {
+  const contract = 'CCURRENT';
+  // Minted for this contract: accepted.
+  assert.equal(inviteMatchesContract({ v: 3, contract }, contract), true);
+  assert.notEqual(sanitizeInvite({ v: 3, cid: 15, contract }, contract), null);
+  // Pre-v3 link: no contract field at all — expired, never imported.
+  assert.equal(inviteMatchesContract({ v: 2, cid: 15 }, contract), false);
+  assert.equal(sanitizeInvite({ v: 2, cid: 15 }, contract), null);
+  // Minted for a previous deployment: expired, never imported.
+  assert.equal(inviteMatchesContract({ v: 3, cid: 15, contract: 'COLDCONTRACT' }, contract), false);
+  assert.equal(sanitizeInvite({ v: 3, cid: 15, contract: 'COLDCONTRACT' }, contract), null);
+  // Non-string contract values are not a match either.
+  assert.equal(inviteMatchesContract({ cid: 15, contract: 42 }, contract), false);
+  assert.equal(sanitizeInvite({ cid: 15, contract: null }, contract), null);
 });
 
 test('A2: concurrent creates with different params are not one idempotent op', () => {
@@ -38,13 +57,30 @@ test('A2: concurrent creates with different params are not one idempotent op', (
   assert.equal(isBadSequenceError(new Error('contract #18')), false);
 });
 
-test('appeal fee joins pool only when appellant ultimately loses', () => {
-  const base = { round: 2, challenger: 'GC', beneficiary: 'GB' };
-  assert.equal(appealFeeInRewardPool({ ...base, outcome: 1, appellant: 'GB' }), true);
-  assert.equal(appealFeeInRewardPool({ ...base, outcome: 1, appellant: 'GC' }), false);
-  assert.equal(appealFeeInRewardPool({ ...base, outcome: 2, appellant: 'GC' }), true);
-  assert.equal(appealFeeInRewardPool({ ...base, outcome: 2, appellant: 'GB' }), false);
-  assert.equal(appealFeeInRewardPool({ ...base, round: 1, outcome: 2, appellant: 'GC' }), false);
+test('vote picks persist per juror identity across identity switches', () => {
+  const picks = new Map();
+  // Nobody picked yet: commit must stay disabled with the pick-first hint.
+  assert.equal(getVoteSelection(picks, 15, 'GMAYA'), null);
+  // Maya picks pass, then the identity switcher moves to Kenji, who picks fail.
+  setVoteSelection(picks, 15, 'GMAYA', true);
+  assert.equal(getVoteSelection(picks, 15, 'GKENJI'), null); // no leak from Maya
+  setVoteSelection(picks, 15, 'GKENJI', false);
+  // Switching back and forth keeps each juror's own pick.
+  assert.equal(getVoteSelection(picks, 15, 'GMAYA'), true);
+  assert.equal(getVoteSelection(picks, 15, 'GKENJI'), false);
+  // Changing your mind overwrites only your own pick.
+  setVoteSelection(picks, 15, 'GMAYA', false);
+  assert.equal(getVoteSelection(picks, 15, 'GMAYA'), false);
+  assert.equal(getVoteSelection(picks, 15, 'GKENJI'), false);
+  setVoteSelection(picks, 15, 'GKENJI', true);
+  assert.equal(getVoteSelection(picks, 15, 'GMAYA'), false);
+  assert.equal(getVoteSelection(picks, 15, 'GKENJI'), true);
+  // Picks are scoped to the challenge too.
+  assert.equal(getVoteSelection(picks, 16, 'GMAYA'), null);
+  // Committing clears only that juror's pick.
+  clearVoteSelection(picks, 15, 'GMAYA');
+  assert.equal(getVoteSelection(picks, 15, 'GMAYA'), null);
+  assert.equal(getVoteSelection(picks, 15, 'GKENJI'), true);
 });
 
 test('refresh-during-create recovery keeps scanning until landed or expired', () => {

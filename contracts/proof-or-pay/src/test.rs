@@ -86,7 +86,6 @@ fn create_and_prove_in_pool(s: &Setup, pool_id: u64, duration: u64, vote_window:
         &(20 * XLM),
         &(2 * XLM),
         &duration,
-        &60,
         &vote_window,
         &3600,
         &600,
@@ -146,9 +145,8 @@ fn full_loop_pass_returns_stake_and_pays_jury() {
     assert_eq!(ch.status, STATUS_DECIDED);
     assert_eq!(ch.outcome, OUTCOME_PASS);
 
-    // Appeal window must pass before settlement.
-    assert!(s.client.try_settle(&id).is_err());
-    s.env.ledger().with_mut(|l| l.timestamp += 61);
+    // Decided is final and immediately settleable: no appeal, no
+    // waiting window — settle in the same ledger time.
     assert_eq!(s.client.settle(&id), OUTCOME_PASS);
 
     // Stake and fee deposit back: the objecting beneficiary lost and
@@ -170,7 +168,7 @@ fn fail_outcome_pays_beneficiary() {
     let id = create_and_prove(&s, 3600);
     s.client.object_to_proof(&s.beneficiary, &id);
     vote_all(&s, id, &[false, false, true]);
-    s.env.ledger().with_mut(|l| l.timestamp += 61);
+    // Immediately settleable once decided.
     assert_eq!(s.client.settle(&id), OUTCOME_FAIL);
     assert_eq!(s.token.balance(&s.beneficiary), ben_before + 20 * XLM);
 }
@@ -188,7 +186,6 @@ fn no_proof_by_deadline_auto_pays() {
         &(20 * XLM),
         &(2 * XLM),
         &3600,
-        &60,
         &VOTE_WINDOW,
         &3600,
         &600,
@@ -217,7 +214,6 @@ fn wrong_code_rejected() {
         &(20 * XLM),
         &(2 * XLM),
         &3600,
-        &60,
         &VOTE_WINDOW,
         &3600,
         &600,
@@ -267,26 +263,36 @@ fn bad_reveal_rejected_and_non_juror_blocked() {
 }
 
 #[test]
-fn appeal_to_seven_jurors_can_flip_outcome() {
-    let s = setup(9);
+fn verdict_is_final_and_immediately_settleable() {
+    // Single 3-juror round, no appeal: once every juror has revealed,
+    // the verdict is final and settle pays out right away, in the same
+    // ledger time — no waiting window for the loser to reopen it.
+    let s = setup(5);
+    let ben_before = s.token.balance(&s.beneficiary);
+    let chal_before = s.token.balance(&s.challenger);
     let id = create_and_prove(&s, 3600);
     s.client.object_to_proof(&s.beneficiary, &id);
     vote_all(&s, id, &[false, false, false]);
-    assert_eq!(s.client.get_challenge(&id).outcome, OUTCOME_FAIL);
-
-    // Challenger (losing side) appeals with a fee for the bigger jury.
-    let jury = s.client.appeal(&s.challenger, &id, &(3 * XLM));
-    assert_eq!(jury.len(), 7);
-    assert!(!jury.contains(&s.challenger));
-    assert!(!jury.contains(&s.beneficiary));
     let ch = s.client.get_challenge(&id);
-    assert_eq!(ch.appellant, Some(s.challenger.clone()));
-    assert!(ch.vote_deadline > s.env.ledger().timestamp());
-    vote_all(&s, id, &[true, true, true, true, false, false, false]);
-    assert_eq!(s.client.get_challenge(&id).outcome, OUTCOME_PASS);
-    // Appeal round settles immediately, no second appeal.
-    assert_eq!(s.client.settle(&id), OUTCOME_PASS);
-    assert!(s.client.try_appeal(&s.beneficiary, &id, &XLM).is_err());
+    assert_eq!(ch.status, STATUS_DECIDED);
+    assert_eq!(ch.outcome, OUTCOME_FAIL);
+
+    // No time advance: settle succeeds immediately after the reveal.
+    assert_eq!(s.client.settle(&id), OUTCOME_FAIL);
+    assert_eq!(s.client.get_challenge(&id).status, STATUS_SETTLED);
+    // Fail pays correctly: beneficiary gets the stake and her objection
+    // deposit back; challenger loses stake + fee deposit to the jury.
+    assert_eq!(s.token.balance(&s.beneficiary), ben_before + 20 * XLM);
+    assert_eq!(s.token.balance(&s.challenger), chal_before - 22 * XLM);
+
+    // Final means final: no re-settle, no new objection, no more votes.
+    assert!(s.client.try_settle(&id).is_err());
+    assert!(s.client.try_object_to_proof(&s.beneficiary, &id).is_err());
+    let juror = ch.jury.get(0).unwrap();
+    assert!(s
+        .client
+        .try_commit_vote(&juror, &id, &commit_hash(&s.env, &juror, id, true, &[1u8; 8]))
+        .is_err());
 }
 
 #[test]
@@ -417,28 +423,36 @@ fn no_votes_refunds_challenger() {
 }
 
 #[test]
-fn appeal_no_votes_refunds_appellant() {
-    let s = setup(9);
-    let before = s.token.balance(&s.challenger);
-    let id = create_and_prove_in_pool(&s, POOL, 3600, 100);
-    s.client.object_to_proof(&s.beneficiary, &id);
-    vote_all(&s, id, &[false, false, false]);
-    // Challenger loses round 1 and funds the appeal; appeal jury silent.
-    let jury = s.client.appeal(&s.challenger, &id, &(3 * XLM));
-    assert_eq!(jury.len(), 7);
-    s.env.ledger().with_mut(|l| l.timestamp += 101);
+fn decided_pass_settles_immediately_without_waiting() {
+    // The pass direction of immediate final settlement: a unanimous
+    // pass verdict settles in the same ledger time it was decided,
+    // the challenger is made whole, and the objecting beneficiary's
+    // deposit pays the jury.
+    let s = setup(5);
+    let chal_before = s.token.balance(&s.challenger);
+    let ben_before = s.token.balance(&s.beneficiary);
+    let id = create_and_prove(&s, 3600);
+    let jury = s.client.object_to_proof(&s.beneficiary, &id);
+    vote_all(&s, id, &[true, true, true]);
+    let ch = s.client.get_challenge(&id);
+    assert_eq!(ch.status, STATUS_DECIDED);
+    assert_eq!(ch.outcome, OUTCOME_PASS);
 
-    // Stake + fee + appeal fee back, plus 7 jurors' slashes.
     assert_eq!(s.client.settle(&id), OUTCOME_PASS);
-    assert_eq!(
-        s.token.balance(&s.challenger),
-        before + 7 * (50 * XLM * 500 / 10_000)
-    );
+    assert_eq!(s.client.get_challenge(&id).status, STATUS_SETTLED);
+    assert_eq!(s.token.balance(&s.challenger), chal_before);
+    assert_eq!(s.token.balance(&s.beneficiary), ben_before - 2 * XLM);
+    // Majority jurors split the loser's 2 XLM deposit (no slashes on a
+    // unanimous verdict); every juror ends above their post-bond
+    // balance and nobody was slashed.
     for juror in jury.iter() {
+        assert!(s.token.balance(&juror) > 950 * XLM);
         let v = s.client.get_verifier(&POOL, &juror);
-        assert_eq!(v.reputation, -2);
-        assert_eq!(v.cases, 1);
+        assert_eq!(v.stake, 50 * XLM);
+        assert_eq!(v.reputation, 1);
+        assert_eq!(v.correct, 1);
     }
+    assert!(s.client.try_settle(&id).is_err());
 }
 
 #[test]
@@ -495,7 +509,6 @@ fn invalid_parameters_rejected() {
             &(20 * XLM),
             &(XLM - 1),
             &3600,
-            &60,
             &VOTE_WINDOW,
             &3600,
             &600,
@@ -512,7 +525,6 @@ fn invalid_parameters_rejected() {
             &(20 * XLM),
             &(2 * XLM),
             &3600,
-            &60,
             &VOTE_WINDOW,
             &3600,
             &600,
@@ -529,7 +541,6 @@ fn invalid_parameters_rejected() {
             &(20 * XLM),
             &(2 * XLM),
             &3600,
-            &60,
             &0,
             &3600,
             &600,
@@ -563,7 +574,6 @@ fn create_only(s: &Setup) -> u64 {
         &(20 * XLM),
         &(2 * XLM),
         &3600,
-        &60,
         &VOTE_WINDOW,
         &3600,
         &600,
@@ -642,8 +652,161 @@ fn objection_loser_pays_jury_both_ways() {
     s.client.object_to_proof(&s.beneficiary, &id);
     assert_eq!(s.token.balance(&s.beneficiary), ben_before - 2 * XLM);
     vote_all(&s, id, &[false, false, false]);
-    s.env.ledger().with_mut(|l| l.timestamp += 61);
     assert_eq!(s.client.settle(&id), OUTCOME_FAIL);
     assert_eq!(s.token.balance(&s.beneficiary), ben_before + 20 * XLM);
     assert_eq!(s.token.balance(&s.challenger), chal_before - 22 * XLM);
+}
+
+/// Attempt a create with the given caps-relevant parameters (all other
+/// parameters at the usual valid values); true if it was accepted.
+fn try_create_params(
+    s: &Setup,
+    stake: i128,
+    fee: i128,
+    duration_secs: u64,
+    vote_window_secs: u64,
+    accept_window_secs: u64,
+    objection_window_secs: u64,
+) -> bool {
+    s.client
+        .try_create_challenge(
+            &s.challenger,
+            &s.beneficiary,
+            &POOL,
+            &String::from_str(&s.env, "Caps check"),
+            &stake,
+            &fee,
+            &duration_secs,
+            &vote_window_secs,
+            &accept_window_secs,
+            &objection_window_secs,
+        )
+        .is_ok()
+}
+
+#[test]
+fn fee_above_stake_rejected() {
+    // The objector's matching deposit must never exceed the stake at
+    // risk, so a challenger cannot price the friend out of objecting.
+    let s = setup(5);
+    assert!(!try_create_params(&s, 20 * XLM, 21 * XLM, 3600, VOTE_WINDOW, 3600, 600));
+    // Fee exactly equal to the stake is allowed.
+    assert!(try_create_params(&s, 20 * XLM, 20 * XLM, 3600, VOTE_WINDOW, 3600, 600));
+}
+
+#[test]
+fn fee_above_absolute_cap_rejected() {
+    let s = setup(5);
+    // Fund the challenger well past the cap so only the cap can reject.
+    s.token_admin.mint(&s.challenger, &(3 * MAX_FEE));
+    // Stake covers the fee, so only the absolute MAX_FEE cap bites.
+    assert!(!try_create_params(
+        &s,
+        MAX_FEE + XLM,
+        MAX_FEE + 1,
+        3600,
+        VOTE_WINDOW,
+        3600,
+        600
+    ));
+    // Exactly at the cap (with stake to match) is allowed.
+    assert!(try_create_params(&s, MAX_FEE, MAX_FEE, 3600, VOTE_WINDOW, 3600, 600));
+}
+
+#[test]
+fn objection_window_out_of_bounds_rejected() {
+    let s = setup(5);
+    // Too short: the beneficiary would have no real chance to object.
+    assert!(!try_create_params(
+        &s,
+        20 * XLM,
+        2 * XLM,
+        3600,
+        VOTE_WINDOW,
+        3600,
+        MIN_OBJECTION_WINDOW_SECS - 1
+    ));
+    // Too long: settlement could be stalled past a week.
+    assert!(!try_create_params(
+        &s,
+        20 * XLM,
+        2 * XLM,
+        3600,
+        VOTE_WINDOW,
+        3600,
+        MAX_OBJECTION_WINDOW_SECS + 1
+    ));
+    // Both bounds themselves are allowed (demo's 600s sits inside).
+    assert!(try_create_params(
+        &s,
+        20 * XLM,
+        2 * XLM,
+        3600,
+        VOTE_WINDOW,
+        3600,
+        MIN_OBJECTION_WINDOW_SECS
+    ));
+    assert!(try_create_params(
+        &s,
+        20 * XLM,
+        2 * XLM,
+        3600,
+        VOTE_WINDOW,
+        3600,
+        MAX_OBJECTION_WINDOW_SECS
+    ));
+}
+
+#[test]
+fn duration_and_other_time_caps_rejected() {
+    let s = setup(5);
+    // Duration over 365 days.
+    assert!(!try_create_params(
+        &s,
+        20 * XLM,
+        2 * XLM,
+        MAX_DURATION_SECS + 1,
+        VOTE_WINDOW,
+        3600,
+        600
+    ));
+    // Accept window over 30 days.
+    assert!(!try_create_params(
+        &s,
+        20 * XLM,
+        2 * XLM,
+        3600,
+        VOTE_WINDOW,
+        MAX_ACCEPT_WINDOW_SECS + 1,
+        600
+    ));
+    // Vote window below 60s or over 7 days.
+    assert!(!try_create_params(
+        &s,
+        20 * XLM,
+        2 * XLM,
+        3600,
+        MIN_VOTE_WINDOW_SECS - 1,
+        3600,
+        600
+    ));
+    assert!(!try_create_params(
+        &s,
+        20 * XLM,
+        2 * XLM,
+        3600,
+        MAX_VOTE_WINDOW_SECS + 1,
+        3600,
+        600
+    ));
+    // All upper bounds together are allowed.
+    assert!(try_create_params(
+        &s,
+        20 * XLM,
+        2 * XLM,
+        MAX_DURATION_SECS,
+        MAX_VOTE_WINDOW_SECS,
+        MAX_ACCEPT_WINDOW_SECS,
+        600
+    ));
 }
