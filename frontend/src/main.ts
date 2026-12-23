@@ -249,6 +249,10 @@ let showAllPool = false;
 let showAllBoard = false;
 let showAllTx = false;
 let showAllAccounts = false;
+// phones only: longer explanations start folded (see .only-phone in style.css)
+let showCreateMore = false;
+let showCastMore = false;
+let replayOpen = false;
 const balanceCache = new Map<string, { amount: number | null; at: number }>();
 let balanceRefreshTimer: number | undefined;
 /** Drop cached wallet balances so the chip re-reads Horizon after money
@@ -401,9 +405,27 @@ function toast(msg: string, isError = false): void {
   const el = document.getElementById('toast');
   if (!el) return;
   el.textContent = msg;
+  // phones: the toast drops in from the top. While the header is on screen, sit
+  // just below it, so it does not hide the role switch it often points to.
+  const headerBottom = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
+  el.style.top = window.matchMedia('(max-width: 640px)').matches && headerBottom > 0
+    ? `${Math.round(headerBottom + 8)}px` : '';
   el.className = `toast show${isError ? ' error' : ''}`;
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => { el.className = 'toast'; }, 4200);
+}
+
+/**
+ * After an action whose result shows up in the arena, bring the arena into
+ * view when it is off screen (on a phone it sits below the whole create form).
+ */
+function revealArena(): void {
+  window.requestAnimationFrame(() => {
+    const el = document.getElementById('arena');
+    if (!el) return;
+    const top = el.getBoundingClientRect().top;
+    if (top < 0 || top > window.innerHeight * 0.6) el.scrollIntoView({ behavior: 'smooth' });
+  });
 }
 
 function keypairOf(account: Account): Keypair {
@@ -1929,15 +1951,19 @@ function replayHtml(): string {
     return `<button class="chapter ${active ? 'now' : ''}" data-action="replay-goto" data-step="${chapterStep[i]}"
       title="${esc(t(`how.${n}.body` as MessageKey))}">${n}. ${t(`how.${n}.title` as MessageKey)}</button>`;
   }).join('');
-  return `<section class="card replay" id="replay">
+  return `<section class="card replay ${replayOpen ? 'open' : ''}" id="replay">
     <span class="tag coral">${t('replay.tag')}</span>
     <h2>${t('howReplay.title')}</h2>
     <p class="sub">${t('howReplay.sub')}</p>
-    <div class="chapters">${chapters}</div>
-    <div id="replay-stage">${replayStageHtml()}</div>
-    <ul class="rule-lines">
-      <li>${t('howReplay.rule1')}</li><li>${t('howReplay.rule2')}</li><li>${t('howReplay.rule3')}</li>
-    </ul>
+    <button class="btn only-phone replay-open-btn" data-action="replay-start">${t('hero.howReplayBtn')}</button>
+    <div class="replay-body">
+      <div class="chapters">${chapters}</div>
+      <div id="replay-stage">${replayStageHtml()}</div>
+      <ul class="rule-lines">
+        <li>${t('howReplay.rule1')}</li><li>${t('howReplay.rule2')}</li><li>${t('howReplay.rule3')}</li>
+      </ul>
+      <button class="more-btn only-phone" data-action="replay-close">${t('common.showLess')}</button>
+    </div>
   </section>`;
 }
 
@@ -1958,6 +1984,9 @@ function stopReplay(): void {
 }
 
 function setReplay(step: number, playing: boolean): void {
+  // any use of the replay unfolds it (phones start with it folded)
+  replayOpen = true;
+  document.getElementById('replay')?.classList.add('open');
   replayStep = Math.max(0, Math.min(REPLAY_COUNT - 1, step));
   replayPlaying = playing;
   window.clearInterval(replayTimer);
@@ -2382,7 +2411,10 @@ function createCardHtml(): string {
   return `<div class="card" id="create">
     <span class="tag lime">${t('create.tag')}</span>
     <h2>${t('create.title')}</h2>
-    <p class="sub">${t('create.sub')}</p>
+    <p class="sub only-wide">${t('create.sub')}</p>
+    <p class="sub only-phone">${t('create.subShort')}
+      <button class="linkish" data-action="toggle-create-more" aria-expanded="${showCreateMore}">${showCreateMore ? t('common.showLess') : t('common.details')}</button></p>
+    ${showCreateMore ? `<p class="sub small only-phone">${t('create.sub')}</p>` : ''}
     <label for="goal">${t('create.goal')}</label>
     <input id="goal" data-field="goal" type="text" value="${esc(form.goal)}" maxlength="120" />
     <div class="preset-row">${presets.map((p) => `<button class="preset" data-action="preset" data-goal="${esc(p)}">${esc(p)}</button>`).join('')}</div>
@@ -2436,15 +2468,20 @@ function accountsCardHtml(): string {
     </div>`;
   }).join('');
   const ready = demoReady();
+  const poolLine = state.poolId ? t('accounts.poolLine', { pool: esc(state.poolId) }) : '';
+  const setupLine = ready
+    ? t('accounts.setupDone', { accounts: state.accounts.length, jurors: jurorAccounts().length })
+    : t('accounts.setupProgress', {
+        funded: state.accounts.filter((a) => a.funded).length, accounts: state.accounts.length,
+        registered: jurorAccounts().filter((j) => j.registered).length, jurors: jurorAccounts().length });
   return `<div class="card"><span class="tag lime">${t('accounts.castTag')}</span>
     <h2>${t('accounts.castTitle')}</h2>
-    <p class="sub small">${t('accounts.castSub')}
-    ${state.poolId ? t('accounts.poolLine', { pool: esc(state.poolId) }) : ''}
-    ${ready
-      ? t('accounts.setupDone', { accounts: state.accounts.length, jurors: jurorAccounts().length })
-      : t('accounts.setupProgress', {
-          funded: state.accounts.filter((a) => a.funded).length, accounts: state.accounts.length,
-          registered: jurorAccounts().filter((j) => j.registered).length, jurors: jurorAccounts().length })}</p>
+    <p class="sub small only-wide">${t('accounts.castSub')}
+    ${poolLine}
+    ${setupLine}</p>
+    <p class="sub small only-phone">${setupLine.replace(/^<br\s*\/?>/, '')}
+      <button class="linkish" data-action="toggle-cast-more" aria-expanded="${showCastMore}">${showCastMore ? t('common.showLess') : t('common.details')}</button></p>
+    ${showCastMore ? `<p class="sub small only-phone">${t('accounts.castSub')}${poolLine}</p>` : ''}
     ${rows}
     ${state.accounts.length > 4 ? `<button class="more-btn" data-action="toggle-accounts">${showAllAccounts ? t('common.showLess') : t('accounts.showAll', { n: state.accounts.length })}</button>` : ''}
     ${demoError ? `<p class="hint" style="margin-top:12px;color:var(--coral);font-weight:700">⚠️ ${esc(demoError)}</p>` : ''}
@@ -2559,6 +2596,7 @@ function render(): void {
         `<button data-action="lang" data-lang="${code}" class="${getLocale() === code ? 'active' : ''}">${esc(locale.label)}</button>`).join('')}
     </div>`;
 
+  const presetScroll = app.querySelector('.preset-row')?.scrollLeft ?? 0;
   app.innerHTML = `
   <header>
     <div class="logo">Proof <span class="or">or</span> <span class="pay">Pay</span></div>
@@ -2604,6 +2642,8 @@ function render(): void {
     ${t('footer.line2', { contractUrl: EXPLORER_CONTRACT_URL, githubUrl: GITHUB_URL })}<br/>
     ${t('footer.line3')}
   </div></footer>`;
+  const presetRow = app.querySelector('.preset-row');
+  if (presetRow && presetScroll) presetRow.scrollLeft = presetScroll;
 }
 
 // ---------------------------------------------------------------------------
@@ -2631,9 +2671,17 @@ document.addEventListener('click', (ev) => {
       case 'toggle-tx': showAllTx = !showAllTx; render(); break;
       case 'toggle-accounts': showAllAccounts = !showAllAccounts; render(); break;
       case 'replay-start':
+        setReplay(0, true); // unfolds the card first, so the scroll lands on its full height
         document.getElementById('replay')?.scrollIntoView({ behavior: 'smooth' });
-        setReplay(0, true);
         break;
+      case 'replay-close':
+        stopReplay();
+        replayOpen = false;
+        render();
+        document.getElementById('replay')?.scrollIntoView({ block: 'nearest' });
+        break;
+      case 'toggle-create-more': showCreateMore = !showCreateMore; render(); break;
+      case 'toggle-cast-more': showCastMore = !showCastMore; render(); break;
       case 'replay-toggle':
         if (replayStep >= REPLAY_COUNT - 1 && !replayPlaying) setReplay(0, true);
         else setReplay(replayStep, !replayPlaying);
@@ -2669,7 +2717,7 @@ document.addEventListener('click', (ev) => {
         break;
       }
       case 'preset': form.goal = target.dataset.goal ?? form.goal; render(); break;
-      case 'create': await createChallenge(); break;
+      case 'create': if (await createChallenge()) revealArena(); break;
       case 'timeout-demo': {
         const beneficiary = challengerAccount() ? (friendAccount()?.publicKey || form.beneficiary.trim()) : (state.counterparty || form.beneficiary.trim());
         const live = await createChallenge({
