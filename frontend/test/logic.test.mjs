@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canExportInviteSecret, clearVoteSelection, feeCapError, getVoteSelection, idemMatches,
+  canExportInviteSecret, clearVoteSelection, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
   inviteMatchesContract, isBadSequenceError, pendingCreateRecoveryState,
   sanitizeInvite, setVoteSelection, settlementKind,
 } from '../src/logic.ts';
@@ -104,4 +104,13 @@ test('fee caps: a jury-fee deposit above the stake or above 10,000 XLM is caught
   assert.equal(feeCapError(100, 6), null);
   assert.equal(feeCapError(20000, 10001), 'aboveMax');
   assert.equal(feeCapError(20000, 10000), null);
+});
+
+test('clock skew: only a device clock more than a minute off chain time is flagged', () => {
+  const chain = 1_800_000_000_000;
+  assert.equal(clockSkewProblem(clockSkewSecs(chain + 6_000, chain)), null); // normal ledger lag
+  assert.equal(clockSkewProblem(clockSkewSecs(chain - 30_000, chain)), null);
+  assert.equal(clockSkewProblem(clockSkewSecs(chain - 240_000, chain)), 'slow'); // transactions expire before they land
+  assert.equal(clockSkewProblem(clockSkewSecs(chain + 240_000, chain)), 'fast'); // deadlines look passed early
+  assert.equal(clockSkewProblem(NaN), null);
 });

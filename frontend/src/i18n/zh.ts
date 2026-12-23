@@ -517,6 +517,9 @@ export const zh: Record<MessageKey, string> = {
   'demo.readySimToast': '演示就绪（本地模拟）。创建你的挑战吧！',
   'demo.snagError': '{error} 你的进度已保存——点重试接着来。',
   'demo.snagToast': '演示准备卡了一下。点重试接着来。',
+  'clock.slow': '⚠️ 这台设备的时间慢了约 {min} 分钟，交易可能一直失败。请打开「自动设置日期和时间」。',
+  'clock.fast': '⚠️ 这台设备的时间快了约 {min} 分钟，这里的截止时间会提前显示为已过。请打开「自动设置日期和时间」。',
+  'demo.resetConfirm': '重置会删除这个浏览器里的演示账户。这里还有 {n} 个挑战没结束——重置后，锁在里面的钱在这个浏览器里就管不了了。确定要重置吗？',
   'demo.resetToast': '演示已重置。下次会生成全新账户和全新陪审池。',
 
   // --- create challenge validation / toasts ---

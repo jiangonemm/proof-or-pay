@@ -400,3 +400,9 @@ html[lang^="zh"] .hero h1{line-height:1.2}
    link stays in the footer only, so the wallet has a row to itself */
 @media(max-width:379px){header .badge.live{display:none}.lang-switch{order:2}}
 @media(max-width:359px){.role-switch button{font-size:.72rem}.logo{font-size:1.05rem}}
+
+/* A goal with one long unbroken token (a pasted URL) must wrap inside its
+   card instead of widening the page. */
+.grid>*{min-width:0}
+.ch-goal,.c-goal,.entry,.toast,.hint{overflow-wrap:anywhere}
+.clock-warn{border:var(--line);background:var(--coral);color:#fff;font-weight:700;padding:10px 14px;margin-bottom:12px;line-height:1.4}

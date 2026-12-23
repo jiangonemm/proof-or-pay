@@ -1,8 +1,8 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
-import { MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections } from './logic';
+import { MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
-import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
+import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, HORIZON_URL, isContractDeployed } from './config';
 import {
   InvokeError,
   accountExists,
@@ -889,6 +889,10 @@ async function startDemo(): Promise<void> {
 }
 
 function resetDemo(): void {
+  // Reset deletes the keys in this browser. With a challenge still in
+  // flight that strands its stake, so ask first (one mis-tap otherwise).
+  const open = state.challenges.filter((c) => !c.example && !isTerminal(c.status)).length;
+  if (open > 0 && !window.confirm(t('demo.resetConfirm', { n: open }))) return;
   localStorage.removeItem(LS_KEY);
   state = freshState(); // poolId back to null — next Start demo generates a new pool
   pendingVotes.clear();
@@ -900,6 +904,10 @@ function resetDemo(): void {
   render();
   toast(t('demo.resetToast'));
 }
+
+/** 1e-8 → "0.00000001": numbers shown in messages never use exponent form. */
+const plainNumber = (n: number): string =>
+  /e/i.test(String(n)) ? n.toFixed(8).replace(/\.?0+$/, '') : String(n);
 
 /** Returns true only when the challenge actually went live. */
 async function createChallenge(opts?: { goal: string; stake: number; fee: number; durationSecs: number; beneficiary?: string }): Promise<boolean> {
@@ -927,7 +935,7 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
   // here instead of letting it revert with a raw InvalidAmount error.
   const feeCap = feeCapError(stake, fee);
   if (feeCap) {
-    toast(feeCap === 'aboveStake' ? t('create.feeAboveStake', { stake }) : t('create.feeAboveMax', { max: MAX_FEE_XLM }), true);
+    toast(feeCap === 'aboveStake' ? t('create.feeAboveStake', { stake: plainNumber(stake) }) : t('create.feeAboveMax', { max: MAX_FEE_XLM }), true);
     return false;
   }
   if (!Number.isFinite(durationSecs) || durationSecs <= 0) {
@@ -1790,6 +1798,28 @@ function roleGuideKey(ch: Challenge | undefined): MessageKey {
   return `roleGuide.${state.role}` as MessageKey;
 }
 
+/** Device clock vs chain clock. Transactions carry a 2-minute validity
+ *  window stamped with the device clock, so a slow clock makes every one
+ *  of them expire before it lands, and a fast clock shows deadlines as
+ *  passed early. We cannot fix the clock; we can say so. */
+let deviceClockSkewSecs = 0;
+async function checkDeviceClock(): Promise<void> {
+  try {
+    const res = await fetch(`${HORIZON_URL}/ledgers?order=desc&limit=1`);
+    const closedAt = Date.parse((await res.json())?._embedded?.records?.[0]?.closed_at ?? '');
+    if (!Number.isFinite(closedAt)) return;
+    const before = clockSkewProblem(deviceClockSkewSecs);
+    deviceClockSkewSecs = clockSkewSecs(Date.now(), closedAt);
+    if (clockSkewProblem(deviceClockSkewSecs) !== before) render();
+  } catch { /* offline or Horizon down: nothing to compare against */ }
+}
+function clockWarningHtml(): string {
+  const problem = clockSkewProblem(deviceClockSkewSecs);
+  if (!problem) return '';
+  const min = Math.max(1, Math.round(Math.abs(deviceClockSkewSecs) / 60));
+  return `<p class="clock-warn" role="alert">${t(problem === 'slow' ? 'clock.slow' : 'clock.fast', { min })}</p>`;
+}
+
 /** After a role switch, land where that role acts. The arena card can be
  *  several phone screens tall (proof, jury cards, money flow), so when the
  *  role's action control sits below the first screen of the arena, centre
@@ -1818,7 +1848,7 @@ function flowHtml(): string {
   const now = flowStep(ch);
   const done = Boolean(ch && !ch.example && isTerminal(ch.status));
   const labels = [1, 2, 3, 4].map((n) => t(`flow.${n}` as MessageKey));
-  return `<div class="flow-bar" aria-label="${esc(t('flow.now', { n: now }))}">
+  return `${clockWarningHtml()}<div class="flow-bar" aria-label="${esc(t('flow.now', { n: now }))}">
     <div class="flow-steps">${labels.map((label, i) => `
       <span class="flow-step ${done || i + 1 < now ? 'done' : i + 1 === now ? 'now' : ''}">${done || i + 1 < now ? '✓' : '①②③④'[i]} ${label}</span>`).join('')}
     </div>
@@ -2947,6 +2977,8 @@ function scheduleCreateRecovery(): void {
 // Restore beneficiary pre-fill for returning demo users.
 if (!form.beneficiary) form.beneficiary = challengerAccount() ? (friendAccount()?.publicKey ?? '') : (state.counterparty ?? '');
 render();
+void checkDeviceClock();
+window.setInterval(() => { void checkDeviceClock(); }, 5 * 60 * 1000);
 void importInvite().then(async (imported) => {
   if (imported) {
     render();

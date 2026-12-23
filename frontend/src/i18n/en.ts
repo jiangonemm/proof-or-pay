@@ -511,6 +511,9 @@ export const en = {
   'demo.readySimToast': 'Demo ready (local simulation). Create your challenge!',
   'demo.snagError': '{error} Your progress is saved — hit Retry to resume.',
   'demo.snagToast': 'Demo setup hit a snag. Hit Retry to resume.',
+  'clock.slow': '⚠️ This device’s clock is about {min} min slow. Transactions may keep failing until you turn on automatic date & time.',
+  'clock.fast': '⚠️ This device’s clock is about {min} min fast. Deadlines here will look passed too early — turn on automatic date & time.',
+  'demo.resetConfirm': 'Reset deletes the demo accounts stored in this browser. {n} challenge(s) here are not finished — the money locked in them can’t be managed from this browser afterwards. Reset anyway?',
   'demo.resetToast': 'Demo reset. Fresh accounts and a fresh jury pool will be generated next time.',
 
   // --- create challenge validation / toasts ---

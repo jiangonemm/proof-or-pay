@@ -163,3 +163,23 @@ export function feeCapError(stake: number, fee: number): 'aboveStake' | 'aboveMa
   if (fee > stake) return 'aboveStake';
   return null;
 }
+
+/** Seconds the device clock may differ from chain time before we warn. */
+export const CLOCK_SKEW_WARN_SECS = 60;
+
+/**
+ * Device clock minus chain clock, in whole seconds (positive = device is
+ * fast). `ledgerClosedAtMs` is the close time of the latest ledger, which
+ * trails real time by a few seconds, so small values mean nothing.
+ */
+export function clockSkewSecs(deviceNowMs: number, ledgerClosedAtMs: number): number {
+  return Math.round((deviceNowMs - ledgerClosedAtMs) / 1000);
+}
+
+/** null when the clock is close enough; else which way it is off. */
+export function clockSkewProblem(skewSecs: number): 'fast' | 'slow' | null {
+  if (!Number.isFinite(skewSecs)) return null;
+  if (skewSecs > CLOCK_SKEW_WARN_SECS) return 'fast';
+  if (skewSecs < -CLOCK_SKEW_WARN_SECS) return 'slow';
+  return null;
+}
