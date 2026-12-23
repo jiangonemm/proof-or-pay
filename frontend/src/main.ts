@@ -1,6 +1,6 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
-import { canExportInviteSecret, clearVoteSelection, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections } from './logic';
+import { MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
 import {
@@ -923,6 +923,13 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
     toast(t('create.feeMinimum', { min: MIN_FEE_XLM }), true);
     return false;
   }
+  // The contract caps the deposit at the stake (and at MAX_FEE_XLM): say so
+  // here instead of letting it revert with a raw InvalidAmount error.
+  const feeCap = feeCapError(stake, fee);
+  if (feeCap) {
+    toast(feeCap === 'aboveStake' ? t('create.feeAboveStake', { stake }) : t('create.feeAboveMax', { max: MAX_FEE_XLM }), true);
+    return false;
+  }
   if (!Number.isFinite(durationSecs) || durationSecs <= 0) {
     toast(t('create.durationPositive'), true);
     return false;
@@ -1783,6 +1790,29 @@ function roleGuideKey(ch: Challenge | undefined): MessageKey {
   return `roleGuide.${state.role}` as MessageKey;
 }
 
+/** After a role switch, land where that role acts. The arena card can be
+ *  several phone screens tall (proof, jury cards, money flow), so when the
+ *  role's action control sits below the first screen of the arena, centre
+ *  the control itself instead of the top of the card. */
+function scrollToRoleAction(): void {
+  const arena = document.getElementById('arena');
+  const wanted = state.role === 'juror'
+    ? ['.vote-row', '[data-action="reveal"]', '[data-action="auto-reveal"]', '#actingJuror']
+    : state.role === 'friend' ? ['[data-action="accept"]', '[data-action="object"]'] : [];
+  let action: HTMLElement | null = null;
+  for (const sel of wanted) {
+    action = arena?.querySelector<HTMLElement>(sel) ?? null;
+    if (action) break;
+  }
+  if (arena && action &&
+      action.getBoundingClientRect().bottom - arena.getBoundingClientRect().top > window.innerHeight * 0.7) {
+    action.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  (state.role === 'challenger' ? document.getElementById('create') : arena)
+    ?.scrollIntoView({ behavior: 'smooth' });
+}
+
 function flowHtml(): string {
   const ch = activeChallenge();
   const now = flowStep(ch);
@@ -2079,11 +2109,21 @@ function inviteHtml(ch: Challenge): string {
 function activeChallengeHtml(): string {
   const ch = activeChallenge();
   if (!ch) {
-    return `<div class="card" id="arena"><span class="tag">${t('arena.tag')}</span>
+    // Once the demo is set up the right column (accounts + receipts) is
+    // much taller than this card, so on wide screens the empty arena grows
+    // to fill the column and carries a "what happens next" guide.
+    const guide = state.accounts.length ? `<div class="arena-guide">
+        <h3>${t('arena.guideTitle')}</h3>
+        <ol class="guide-steps">${[1, 2, 3, 4].map((n) => `
+          <li><span class="n">${'①②③④'[n - 1]}</span><span>${t(`arena.guide.${n}` as MessageKey)}</span></li>`).join('')}
+        </ol>
+        <button class="btn" data-action="replay-start" style="margin-top:16px">${t('hero.howReplayBtn')}</button>
+      </div>` : '';
+    return `<div class="card arena-empty" id="arena"><span class="tag">${t('arena.tag')}</span>
       <h2>${t('arena.noChallenge')}</h2>
       <p class="sub">${t('arena.noChallengeSub')}</p>
       <div class="empty">${state.role === 'friend' ? t('arena.emptyFriend')
-        : state.role === 'juror' ? t('arena.emptyJuror') : t('arena.createToEnter')}</div></div>`;
+        : state.role === 'juror' ? t('arena.emptyJuror') : t('arena.createToEnter')}</div>${guide}</div>`;
   }
   const now = Date.now();
   const expired = now > ch.deadline;
@@ -2302,6 +2342,7 @@ function createCardHtml(): string {
       <button class="btn" data-action="timeout-demo" ${busy || !ready ? 'disabled' : ''}>${t('create.timeoutDemo')}</button>
     </div>
     ${busy === 'create' ? `<p class="hint" role="status" style="margin-top:10px"><span class="spin">◌</span> ${t('create.waiting')}</p>` : ''}
+    ${unresolvedCreateGoal() ? `<p class="hint" role="status" style="margin-top:10px"><span class="spin">◌</span> ${t('create.checkingPrev', { goal: esc(unresolvedCreateGoal()) })}</p>` : ''}
     ${ready ? '' : `<p class="hint" style="margin-top:10px">${state.accounts.length
       ? t('create.hintFinishSetup') : t('create.hintStartDemo')}</p>`}
   </div>`;
@@ -2323,7 +2364,7 @@ function accountsCardHtml(): string {
     const seed = JUROR_SEEDS.find((s) => s.label === a.label);
     return `<div class="entry" style="display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:2px dashed #0a0a0f22">
       <span>${a.role === 'challenger' ? '🙋' : a.role === 'friend' ? '👀' : seed?.avatar ?? '🧑'} <b>${esc(displayLabel(a.label))}</b>
-        <span class="kind ${a.kind === 1 ? 'ai' : 'human'}" style="font-family:var(--font-mono);font-size:.62rem;font-weight:700;border:2px solid var(--ink);border-radius:999px;padding:1px 7px;${a.kind === 1 ? 'background:var(--violet);color:#fff' : 'background:var(--cyan)'}">${a.role === 'challenger' ? t('role.challengerPlain') : a.role === 'friend' ? t('role.friendPlain') : a.kind === 1 ? t('role.aiAgent') : t('role.humanJuror')}</span></span>
+        <span class="kind ${a.kind === 1 ? 'ai' : 'human'}" style="font-family:var(--font-mono);font-size:.75rem;font-weight:700;border:2px solid var(--ink);border-radius:999px;padding:1px 7px;white-space:nowrap;display:inline-block;${a.kind === 1 ? 'background:var(--violet);color:#fff' : 'background:var(--cyan)'}">${a.role === 'challenger' ? t('role.challengerPlain') : a.role === 'friend' ? t('role.friendPlain') : a.kind === 1 ? t('role.aiAgent') : t('role.humanJuror')}</span></span>
       <span class="mono small"><a href="${explorerAccountUrl(a.publicKey)}" target="_blank" rel="noopener" title="${esc(a.publicKey)}">${shortAddr(a.publicKey)}</a>
       ${a.funded ? t('accounts.funded') : t('accounts.notFunded')}${a.role === 'juror' ? `${t('accounts.bondRep', { bond: a.stakeXlm, rep: a.reputation })}${a.registered ? t('accounts.inPool') : t('accounts.notRegistered')}` : ''}</span>
     </div>`;
@@ -2399,13 +2440,13 @@ function poolHtml(): string {
 
 function challengesHtml(): string {
   const rows = (showAllBoard ? state.challenges : state.challenges.slice(0, 3)).map((ch) => `<tr class="clickable ${activeChallenge()?.id === ch.id ? 'active-row' : ''}" data-action="select-challenge" data-id="${ch.id}">
-    <td class="mono">#${ch.id}${ch.example ? `<br/><span class="muted">${t('board.example')}</span>` : ''}</td>
-    <td><b>${esc(displayGoal(ch))}</b><br/><span class="small muted">${t('board.paysOnFail', {
+    <td class="mono c-id">#${ch.id}${ch.example ? `<br/><span class="muted">${t('board.example')}</span>` : ''}</td>
+    <td class="c-goal"><b>${esc(displayGoal(ch))}</b><br/><span class="small muted">${t('board.paysOnFail', {
       challenger: esc(displayLabel(ch.challengerLabel)), beneficiary: esc(displayLabel(ch.beneficiaryLabel)) })}</span></td>
-    <td><b>${ch.stakeXlm} XLM</b><br/><span class="small muted">${t('board.fee', { fee: ch.feeXlm })}</span></td>
-    <td><span class="status ${STATUS_CLASS[ch.status]}">${statusLabel(ch.status)}</span>
+    <td class="c-stake"><b>${ch.stakeXlm} XLM</b><br/><span class="small muted">${t('board.fee', { fee: ch.feeXlm })}</span></td>
+    <td class="c-status"><span class="status ${STATUS_CLASS[ch.status]}">${statusLabel(ch.status)}</span>
       ${ch.outcome ? `<br/><span class="small">${ch.outcome === 1 ? t('board.pass') : t('board.fail')}</span>` : ''}</td>
-    <td>${isTerminal(ch.status) ? '—' : deadlineHtml(ch)}</td>
+    <td class="c-clock">${isTerminal(ch.status) ? '' : deadlineHtml(ch)}<span class="c-none">${isTerminal(ch.status) ? '—' : ''}</span></td>
   </tr>`).join('');
 
   // Leaderboard: challengers by record, jurors by reputation.
@@ -2483,7 +2524,7 @@ function render(): void {
 
   <main id="play">
     ${flowHtml()}
-    <div class="grid">
+    <div class="grid play">
       <div>${createCardHtml()}${activeChallengeHtml()}</div>
       <div>${accountsCardHtml()}${txLogHtml()}</div>
     </div>
@@ -2543,13 +2584,12 @@ document.addEventListener('click', (ev) => {
         // Land on the area that role acts in: challenger creates, friend
         // and juror decide in the arena (on mobile #play is a screen away
         // from the buttons they came for).
-        document.getElementById(state.role === 'challenger' ? 'create' : 'arena')
-          ?.scrollIntoView({ behavior: 'smooth' });
+        scrollToRoleAction();
         break;
       }
       case 'role-juror':
         state.role = 'juror'; invalidateBalances(); save(); render();
-        document.getElementById('arena')?.scrollIntoView({ behavior: 'smooth' });
+        scrollToRoleAction();
         break;
       case 'lang': {
         const next = target.dataset.lang as Locale | undefined;
@@ -2860,6 +2900,10 @@ async function recoverPendingCreates(): Promise<boolean> {
           if (recovery === 'expired') {
             // Past the tx timeout and not on chain: it never landed.
             rec.status = 'failed'; rec.updatedAt = Date.now(); save();
+            const lostGoal = String(rec.meta?.goal ?? '');
+            logTx({ label: 'create_challenge', status: 'err', detail: t('create.notLanded', { goal: lostGoal }) });
+            render();
+            toast(t('create.notLanded', { goal: lostGoal }), true);
           } else {
             stillPending = true; // may still land — scan again next tick
           }
@@ -2876,6 +2920,15 @@ async function recoverPendingCreates(): Promise<boolean> {
 
 let createRecoveryTimer: number | undefined;
 let createRecoveryTicks = 0;
+/** A create this browser sent but never saw confirmed (reload mid-create):
+ *  shown in the form so the wait is not silent. */
+function unresolvedCreateGoal(): string {
+  if (busy === 'create') return '';
+  const rec = (state.idem ?? []).find((r) =>
+    r.op === 'create_challenge' && r.meta?.goal &&
+    pendingCreateRecoveryState(r, Date.now(), TX_VALIDITY_MS + TX_GRACE_MS) !== 'done');
+  return rec ? String(rec.meta?.goal ?? '') : '';
+}
 function scheduleCreateRecovery(): void {
   if (createRecoveryTimer !== undefined) return;
   const tick = async (): Promise<void> => {

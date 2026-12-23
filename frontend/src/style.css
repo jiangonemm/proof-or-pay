@@ -302,3 +302,101 @@ main{padding-top:22px}
   .flow-steps{font-size:.72rem}
   .hero{padding-top:24px}
 }
+
+/* ---------- v3.1: details + phone readability ---------- */
+/* CJK glyphs fill the whole em box: the Latin .92 line-height makes the
+   two title lines overlap in Chinese. */
+html[lang^="zh"] .hero h1{line-height:1.2}
+
+/* Play area: once the demo is set up the right column is taller, so the
+   empty arena grows to fill the left column and carries a guide. */
+.grid.play{align-items:stretch}
+.grid.play>div{display:flex;flex-direction:column;min-width:0}
+.grid.play>div>.card{flex:0 0 auto}
+.grid.play>div>.card.arena-empty{flex:1 0 auto}
+.arena-guide{margin-top:22px}
+.guide-steps{list-style:none;display:grid;gap:10px;margin-top:10px}
+.guide-steps li{display:flex;gap:12px;align-items:flex-start;border:2px solid var(--ink);background:#fff;
+  padding:10px 14px;line-height:1.45}
+.guide-steps .n{font-family:var(--font-display);font-size:1.25rem;line-height:1.15}
+@media(max-width:960px){.arena-guide{display:none}}
+.c-none{color:#55556a}
+
+/* Desktop header stays on one row at common laptop widths (English role
+   labels are wider than Chinese ones). */
+@media(min-width:641px) and (max-width:1400px){
+  header{gap:10px;padding:10px 16px}
+  .role-switch button{padding:8px 11px}
+  .lang-switch button{padding:8px 10px}
+  .wallet-chip{padding:7px 10px}
+}
+/* Optional words (.opt) in the wallet chip and contract badge drop out
+   before the header would wrap. */
+@media(max-width:1279px){.wallet-chip .opt{display:none}}
+@media(max-width:1180px){.badge.testnet{display:none}}
+@media(max-width:1100px){.badge.live .opt{display:none}}
+
+@media(max-width:640px){
+  /* Header scrolls away with the page instead of pinning a fifth of the
+     screen; anchored sections no longer need to clear it. */
+  header{position:static;gap:8px 10px;padding:10px 12px}
+  header .spacer{display:none}
+  #play,#create,#arena,#replay,#pool,#challenges{scroll-margin-top:12px}
+  /* three rows: logo + contract / roles / wallet + language. Each row
+     keeps 30px+ of slack so a wider balance never forces a fourth row. */
+  .logo{font-size:1.15rem;order:1}
+  .badge{font-size:.72rem;padding:8px 10px}
+  header .badge.live{order:2;margin-left:auto;white-space:nowrap}
+  .role-switch{order:3;flex:1 1 100%}
+  .role-switch button{flex:1;padding:10px 2px;font-size:.8rem;min-height:40px;white-space:nowrap}
+  .wallet-chip{order:4;font-size:.75rem;padding:10px 10px;min-width:0}
+  .lang-switch{order:5;margin-left:auto}
+  .lang-switch button{padding:8px 11px;font-size:.8rem;min-height:38px}
+  .hero{padding-top:18px}
+
+  /* Nothing below 12px, and controls big enough to tap. */
+  .tag,.status,.kv .k,.flow .node .who,.juror .kind,.code-box .label,.replay-kicker,.replay-chips span{font-size:.75rem}
+  .hint{font-size:.86rem}
+  .preset{padding:9px 13px;font-size:.86rem}
+  .chapter{padding:10px 14px;font-size:.86rem}
+  .more-btn{padding:11px 20px}
+  .btn.small{padding:10px 14px;font-size:.8rem}
+  .replay-dot{width:22px;height:22px}
+  .txlog a,.entry .mono a,.juror a{display:inline-block;padding:7px 0}
+  footer a{display:inline-block;padding:6px 0}
+
+  /* Four steps always share one row: equal columns, labels may wrap
+     inside their own column instead of step 4 dropping to a new line. */
+  .flow-bar{padding:14px 12px}
+  .flow-steps{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;font-size:.78rem;
+    text-align:center;line-height:1.25;align-items:start}
+  .flow-step.now{padding:2px 4px}
+
+  /* Leaderboard: one card per challenge instead of a five-column table
+     squeezed to two or three characters per line. */
+  .grid>*{min-width:0}
+  .table-wrap{overflow-x:visible}
+  .table-wrap thead{display:none}
+  .table-wrap table,.table-wrap tbody{display:block}
+  .table-wrap tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:12px 14px;
+    border-bottom:2px solid var(--ink)}
+  .table-wrap tr:last-child{border-bottom:0}
+  .table-wrap td{border:0;padding:0;background:transparent}
+  .table-wrap tr.active-row{background:var(--paper2)}
+  .table-wrap tr.clickable:hover td,.table-wrap tr.active-row td{background:transparent}
+  .table-wrap .c-id{grid-column:1;grid-row:1}
+  .table-wrap .c-id br{display:none}
+  .table-wrap .c-id .muted{margin-left:6px}
+  .table-wrap .c-status{grid-column:2;grid-row:1;text-align:right}
+  .table-wrap .c-status .status{display:inline-block;margin-bottom:5px}
+  .table-wrap .c-goal{grid-column:1 / -1;grid-row:2}
+  .table-wrap .c-stake{grid-column:1;grid-row:3}
+  .table-wrap .c-stake br{display:none}
+  .table-wrap .c-stake .muted{margin-left:6px}
+  .table-wrap .c-clock{grid-column:2;grid-row:3;text-align:right}
+  .table-wrap .c-none{display:none}
+}
+/* narrow phones: language moves up beside the logo and the contract
+   link stays in the footer only, so the wallet has a row to itself */
+@media(max-width:379px){header .badge.live{display:none}.lang-switch{order:2}}
+@media(max-width:359px){.role-switch button{font-size:.72rem}.logo{font-size:1.05rem}}

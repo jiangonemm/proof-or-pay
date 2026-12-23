@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canExportInviteSecret, clearVoteSelection, getVoteSelection, idemMatches,
+  canExportInviteSecret, clearVoteSelection, feeCapError, getVoteSelection, idemMatches,
   inviteMatchesContract, isBadSequenceError, pendingCreateRecoveryState,
   sanitizeInvite, setVoteSelection, settlementKind,
 } from '../src/logic.ts';
@@ -95,4 +95,13 @@ test('refresh-during-create recovery keeps scanning until landed or expired', ()
   assert.equal(pendingCreateRecoveryState({ status: 'confirmed', createdAt: now - 86_400_000 }, now, validity), 'scan');
   assert.equal(pendingCreateRecoveryState({ status: 'confirmed', synced: true, createdAt: now }, now, validity), 'done');
   assert.equal(pendingCreateRecoveryState({ status: 'failed', createdAt: now }, now, validity), 'done');
+});
+
+test('fee caps: a jury-fee deposit above the stake or above 10,000 XLM is caught before sending', () => {
+  assert.equal(feeCapError(5, 6), 'aboveStake'); // default fee 6 with a small stake
+  assert.equal(feeCapError(1, 1.5), 'aboveStake');
+  assert.equal(feeCapError(5, 5), null); // equal is allowed by the contract
+  assert.equal(feeCapError(100, 6), null);
+  assert.equal(feeCapError(20000, 10001), 'aboveMax');
+  assert.equal(feeCapError(20000, 10000), null);
 });

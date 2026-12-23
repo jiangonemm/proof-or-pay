@@ -149,3 +149,17 @@ export function pendingCreateRecoveryState(
 export function isBadSequenceError(e: unknown): boolean {
   return /tx_bad_seq|bad_seq|sequence.*(mismatch|too (low|high))|invalid sequence/i.test(String(e));
 }
+
+/** Contract cap on the jury-fee deposit, in XLM (MAX_FEE in the contract). */
+export const MAX_FEE_XLM = 10_000;
+
+/**
+ * create_challenge rejects (InvalidAmount #3) a jury-fee deposit above the
+ * stake or above MAX_FEE_XLM. Checking it here lets the form say exactly
+ * what to change instead of surfacing a raw contract error.
+ */
+export function feeCapError(stake: number, fee: number): 'aboveStake' | 'aboveMax' | null {
+  if (fee > MAX_FEE_XLM) return 'aboveMax';
+  if (fee > stake) return 'aboveStake';
+  return null;
+}
