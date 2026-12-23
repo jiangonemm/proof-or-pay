@@ -146,7 +146,7 @@ undecided, `1` pass, `2` fail. `round`: `1` first jury, `2` appeal jury.
 | Frontend | Vite 6 + TypeScript (`frontend/`), `@stellar/stellar-sdk ^17.5.0`; challenger/friend/juror views + invite link + proof photo upload; demo accounts generated in-browser + Friendbot-funded, no wallet/seed phrase for judges; every step links its tx hash to stellar.expert |
 | Scripts | Node ESM (`scripts/`), `@stellar/stellar-sdk ^17.5.0`: `deploy-and-demo.mjs` (deploy + run on-chain loops), `ai-juror.mjs` (SENTINEL-7 agent juror), `ai-juror-demo.mjs` (challenge #3 driver), `lib.mjs` (shared tx helpers) |
 | Hosting | GitHub Pages from `gh-pages` branch (built `frontend/dist`); frontend changes need a rebuild + push of that branch, no auto-deploy |
-| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (19 tests, §7) |
+| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (19 tests, §7) + frontend logic tests `frontend/test/logic.test.mjs` (5 tests, `npm test`) |
 
 Note on deployment: contract upload needed a fee-bump wrapper (code rent
 pushed the resource fee past the u32 fee field, CAP-66 territory), and the
@@ -307,6 +307,17 @@ then objecting convenes the jury.
 
 Not covered by unit tests (reviewers: gaps to note): appeal by beneficiary
 after PASS, appeal window expiry, top-up bonding, draw-weight distribution.
+
+Frontend logic tests (`cd frontend && npm test`, pure helpers in
+`frontend/src/logic.ts`): settled-FAIL display with zero locally-known
+votes (never rendered as a no-votes refund), invite secret export guard
+(only the beneficiary friend account's demo secret may enter a link;
+challenger/juror secrets never export, other cases get a secret-free
+watch link), invite payload sanitization, idempotency matching
+(concurrent creates with different parameters are distinct operations;
+same-signer writes are serialized in-page and bad-sequence collisions
+retry with a fresh sequence), and appeal-fee reward-pool math (the
+appeal deposit joins the pool only when the appellant ultimately loses).
 
 ### On-chain loops (Stellar testnet)
 

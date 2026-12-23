@@ -1,1 +1,19 @@
-{"dependencies":{"@stellar/stellar-sdk":"^17.5.0"},"devDependencies":{"typescript":"^5.7.2","vite":"^6.0.7"},"name":"proof-or-pay-frontend","private":true,"scripts":{"build":"tsc --noEmit && vite build","dev":"vite","preview":"vite preview"},"type":"module","version":"0.1.0"}
+{
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.5.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  },
+  "name": "proof-or-pay-frontend",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "dev": "vite",
+    "preview": "vite preview",
+    "test": "node --test test/logic.test.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

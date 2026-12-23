@@ -46,9 +46,12 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
    [default pass (no objection)](https://stellar.expert/explorer/testnet/tx/6230e5316d3ba277b4a00598898c7acfef863f39a19d1a738604fff89d5ef554) ·
    [declined → refund](https://stellar.expert/explorer/testnet/tx/e81da06d11a0d1005c84573e843391b955e0f84b304470d556b8199827785d17) ·
    all hashes in [`deployments/testnet.json`](deployments/testnet.json).
-4. **Run the tests** — `cargo test` (19 unit tests: accept/decline/default-pass/objection
+4. **Run the tests** — `cargo test` (19 contract unit tests: accept/decline/default-pass/objection
    loops, loser-pays-jury both ways, pool isolation, vote-deadline
-   settlement, copied-commit rejection, party exclusion, validation).
+   settlement, copied-commit rejection, party exclusion, validation) and
+   `cd frontend && npm test` (5 logic tests: cross-device verdict display,
+   invite secret export guard, invite sanitization, concurrent-create
+   idempotency, appeal-fee pool math).
 
 ## Live on Stellar testnet
 
@@ -85,7 +88,10 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
    within the accept window — declining, or never accepting, refunds
    stake + deposit in full. Acceptance starts the proof clock. In the
    demo the friend joins via an invite link (testnet demo identity in
-   the URL fragment; production would use passkeys/real wallets).
+   the URL fragment; production would use passkeys/real wallets). The
+   invited friend can also stake their own challenge back from that
+   device — the original challenger is pre-filled as watcher and gets a
+   secret-free watch link to accept with the key already on their device.
 3. **Prove.** Before the deadline, submit a proof photo showing the
    code; the photo's sha256 hash is anchored on-chain and the photo is
    displayed next to its hash for the friend and any jurors (demo:

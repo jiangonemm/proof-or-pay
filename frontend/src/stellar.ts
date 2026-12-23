@@ -29,6 +29,7 @@ import {
   RPC_URL,
   isContractDeployed,
 } from './config';
+import { isBadSequenceError } from './logic';
 
 export { isContractDeployed };
 
@@ -193,11 +194,41 @@ export async function checkTx(hash: string): Promise<TxStatus> {
 }
 
 /**
+ * Writes from one signer are serialized in-page: parallel invokes would
+ * fetch the same account sequence and all but one would fail tx_bad_seq
+ * (round-4 review A2 — concurrent creates). Different signers still run
+ * in parallel. Cross-tab, a Web Lock covers build+send; cross-device
+ * sequence collisions retry with a fresh sequence (safe: a bad-seq tx
+ * was never included).
+ */
+const signerQueues = new Map<string, Promise<unknown>>();
+function enqueueForSigner<T>(publicKey: string, job: () => Promise<T>): Promise<T> {
+  const prev = signerQueues.get(publicKey) ?? Promise.resolve();
+  const run = prev.catch(() => undefined).then(job);
+  signerQueues.set(publicKey, run.catch(() => undefined));
+  return run;
+}
+
+async function withSignerLock<T>(publicKey: string, job: () => Promise<T>): Promise<T> {
+  const locks = (navigator as { locks?: { request: (name: string, cb: () => Promise<T>) => Promise<T> } }).locks;
+  return locks ? locks.request(`proof-or-pay-signer-${publicKey}`, job) : job();
+}
+
+/**
  * Invoke a contract method signed by `signer`. Throws InvokeError with a
  * readable message + failure classification (see above) on simulation /
  * submission / on-chain failure / polling timeout.
  */
-export async function invoke(
+export function invoke(
+  method: string,
+  args: xdr.ScVal[],
+  signer: Keypair,
+  opts?: InvokeOptions,
+): Promise<InvokeResult> {
+  return enqueueForSigner(signer.publicKey(), () => invokeSerialized(method, args, signer, opts));
+}
+
+async function invokeSerialized(
   method: string,
   args: xdr.ScVal[],
   signer: Keypair,
@@ -209,50 +240,56 @@ export async function invoke(
   const srv = getServer();
   const contract = new Contract(CONTRACT_ID);
 
-  let prepared;
-  try {
-    const account = await srv.getAccount(signer.publicKey());
-    const tx = new TransactionBuilder(account, {
-      fee: BASE_FEE,
-      networkPassphrase: NETWORK_PASSPHRASE,
-    })
-      .addOperation(contract.call(method, ...args))
-      .setTimeout(120)
-      .build();
-    // Soroban txs must be prepared: this simulates and fills in the
-    // footprint, resource fees and auth entries. A simulation error here
-    // (e.g. AlreadyCommitted) means nothing was submitted.
-    prepared = await srv.prepareTransaction(tx);
-    prepared.sign(signer);
-  } catch (e) {
-    throw new InvokeError('pre-send', `${method} was not submitted: ${String(e)}`);
+  let hash = '';
+  for (let attempt = 0; ; attempt++) {
+    try {
+      hash = await withSignerLock(signer.publicKey(), async () => {
+        let prepared;
+        try {
+          const account = await srv.getAccount(signer.publicKey());
+          const tx = new TransactionBuilder(account, {
+            fee: BASE_FEE,
+            networkPassphrase: NETWORK_PASSPHRASE,
+          })
+            .addOperation(contract.call(method, ...args))
+            .setTimeout(120)
+            .build();
+          prepared = await srv.prepareTransaction(tx);
+          prepared.sign(signer);
+        } catch (e) {
+          throw new InvokeError('pre-send', `${method} was not submitted: ${String(e)}`);
+        }
+        let sent;
+        try {
+          sent = await srv.sendTransaction(prepared);
+        } catch (e) {
+          throw new InvokeError('send-ambiguous', `sendTransaction for ${method} threw (outcome unknown): ${String(e)}`);
+        }
+        if (sent.status === 'ERROR') {
+          throw new InvokeError(
+            'send-rejected',
+            `sendTransaction rejected ${method}: ${JSON.stringify(sent.errorResult ?? sent)}`,
+            sent.hash,
+          );
+        }
+        if (sent.status === 'TRY_AGAIN_LATER') {
+          throw new InvokeError('send-rejected', `sendTransaction asked to retry ${method} later (tx not queued)`, sent.hash);
+        }
+        opts?.onHash?.(sent.hash);
+        return sent.hash;
+      });
+      break;
+    } catch (e) {
+      const retryable = e instanceof InvokeError && !e.ambiguous &&
+        (isBadSequenceError(e) || e.message.includes('retry') && e.message.includes('later'));
+      if (retryable && attempt < 5) {
+        await sleep(1200 * (attempt + 1) + Math.random() * 800);
+        continue;
+      }
+      throw e;
+    }
   }
 
-  let sent;
-  try {
-    sent = await srv.sendTransaction(prepared);
-  } catch (e) {
-    // Network-level failure: the RPC may still have received and queued it.
-    throw new InvokeError('send-ambiguous', `sendTransaction for ${method} threw (outcome unknown): ${String(e)}`);
-  }
-  if (sent.status === 'ERROR') {
-    throw new InvokeError(
-      'send-rejected',
-      `sendTransaction rejected ${method}: ${JSON.stringify(sent.errorResult ?? sent)}`,
-      sent.hash,
-    );
-  }
-  if (sent.status === 'TRY_AGAIN_LATER') {
-    // Not queued. The hash is deterministic for this signed tx, but it was
-    // not accepted, so a fresh attempt (new sequence) is the way forward.
-    throw new InvokeError('send-rejected', `sendTransaction asked to retry ${method} later (tx not queued)`, sent.hash);
-  }
-
-  const hash = sent.hash;
-  opts?.onHash?.(hash); // persist BEFORE polling — this is the idempotency anchor
-
-  // Poll until the transaction lands (testnet ledgers close ~every 5s).
-  // Transient getTransaction errors do not mean the tx failed; keep polling.
   for (let attempt = 0; attempt < 40; attempt++) {
     await sleep(1500);
     let result: TxStatus;
@@ -265,11 +302,7 @@ export async function invoke(
     if (result.status === 'FAILED') {
       throw new InvokeError('onchain-failed', `Transaction ${method} failed on-chain (${hash})`, hash);
     }
-    // NOT_FOUND -> keep polling
   }
-  // Final word from the chain before declaring a timeout: if it landed in
-  // the meantime, report success instead of scaring the user into a retry
-  // that would pay twice.
   try {
     const final = await checkTx(hash);
     if (final.status === 'SUCCESS') return { hash, returnValue: final.returnValue };
@@ -278,7 +311,6 @@ export async function invoke(
     }
   } catch (e) {
     if (e instanceof InvokeError) throw e;
-    // check itself failed — fall through to timeout-unknown with the hash
   }
   throw new InvokeError(
     'timeout-unknown',
