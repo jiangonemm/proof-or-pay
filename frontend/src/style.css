@@ -122,10 +122,11 @@ input:focus,select:focus,textarea:focus{box-shadow:var(--shadow-sm);background:#
 .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:16px 0}
 .kv .cell{border:2px solid var(--ink);background:#fff;padding:10px 12px}
 .kv .k{font-family:var(--font-mono);font-size:.65rem;text-transform:uppercase;color:#55556a;letter-spacing:.08em}
-.kv .v{font-family:var(--font-display);font-size:1.12rem;margin-top:2px;word-break:break-all}
+.kv .v{font-family:var(--font-display);font-size:1.12rem;margin-top:2px;overflow-wrap:anywhere}
+.kv .v .countdown,.kv .v.countdown{white-space:nowrap;word-break:normal}
 .kv .v.mono{font-family:var(--font-mono);font-size:.78rem;font-weight:700}
 .mono{font-family:var(--font-mono)} .small{font-size:.82rem} .muted{color:#55556a}
-.countdown{font-family:var(--font-mono);font-weight:700}
+.countdown{font-family:var(--font-mono);font-weight:700;white-space:nowrap}
 .countdown.urgent{color:var(--coral)}
 
 /* jury */

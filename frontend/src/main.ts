@@ -2100,6 +2100,7 @@ function activeChallengeHtml(): string {
       </div>
       ${watcher ? '' : `<p class="hint">${accountByKey(ch.beneficiary)
         ? t('accept.sameDeviceHint') : t('accept.notDemoHint')}</p>`}
+      <p class="hint">${t('accept.waitingNext')}</p>
       ${inviteHtml(ch)}`;
   } else if (ch.status === 6 && !expired && (!mine || (ch.invited && watcher))) {
     actionHtml = `
@@ -2147,6 +2148,7 @@ function activeChallengeHtml(): string {
           ? `<button class="btn lime big" data-action="settle" ${busy ? 'disabled' : ''}>${busy === 'settle' ? `<span class="spin">◌</span> ${t('common.settling')}` : t('object.settleRefund')}</button>`
           : `<button class="btn coral big" data-action="object" ${busy ? 'disabled' : ''}>${busy === 'object' ? `<span class="spin">◌</span> ${t('object.objecting')}` : watcher ? t('object.objectWatcher') : t('object.objectFriend')}</button>`}
       </div>
+      ${objExpired ? '' : `<p class="hint">${t('object.waitingNext')}</p>`}
       ${inviteHtml(ch)}`;
   } else if (ch.status === 2) {
     const jurySize = ch.jury.length;
@@ -2753,6 +2755,56 @@ window.addEventListener('storage', (ev) => {
   render();
 });
 
+/** Refresh-during-create recovery: the idem record is persisted before the
+ *  tx is sent, but the Challenge object only exists after it confirms.
+ *  A reload in between used to hide a live on-chain challenge until the
+ *  user retried the exact same create. On boot, scan unsynced create
+ *  records, ask the chain, and materialize any challenge that landed. */
+async function recoverPendingCreates(): Promise<void> {
+  if (!deployed() || busy) return;
+  const pending = (state.idem ?? []).filter((r) =>
+    r.op === 'create_challenge' && !r.synced && r.status !== 'failed' && r.meta?.goal);
+  for (const rec of pending) {
+    const mePk = rec.target.replace('challenger:', '');
+    if (!accountByKey(mePk)) continue;
+    try {
+      const count = Number(await chain.challengeCount(mePk) as bigint);
+      const baseline = Number(rec.meta?.baselineCount);
+      const from = Number.isFinite(baseline) ? baseline + 1 : Math.max(1, count - 19);
+      for (let cid = count; cid >= from; cid--) {
+        if (state.challenges.some((c) => c.id === cid && !c.example)) { markIdemSynced(rec.key); break; }
+        let raw: Record<string, unknown>;
+        try { raw = (await chain.getChallenge(mePk, cid)) as Record<string, unknown>; } catch { continue; }
+        if (String(raw.challenger) === mePk &&
+            String(raw.pool_id) === String(rec.meta?.poolId) &&
+            String(raw.goal) === String(rec.meta?.goal) &&
+            String(raw.beneficiary) === String(rec.meta?.beneficiary) &&
+            String(raw.stake) === String(rec.meta?.stakeStroops)) {
+          const ch: Challenge = {
+            id: cid, challenger: mePk, challengerLabel: 'You',
+            beneficiary: String(rec.meta?.beneficiary), beneficiaryLabel: labelFor(String(rec.meta?.beneficiary)),
+            goal: String(rec.meta?.goal),
+            stakeXlm: Number(rec.meta?.stakeStroops) / 1e7, feeXlm: Number(rec.meta?.feeStroops ?? 0) / 1e7,
+            deadline: 0, code: '', status: 0, proofHash: '', proofUri: '', jury: [], round: 1,
+            outcome: 0, votes: {}, createdAt: rec.createdAt, poolId: String(rec.meta?.poolId ?? ''),
+            voteWindowSecs: VOTE_WINDOW_SECS, voteDeadline: null,
+            appealWindowSecs: APPEAL_WINDOW_SECS, appealDeadline: null,
+            objectionWindowSecs: OBJECTION_WINDOW_SECS, objectionDeadline: null,
+            acceptDeadline: null,
+          };
+          state.challenges.unshift(ch);
+          state.activeChallengeId = cid;
+          await refreshFromChain(ch);
+          markIdemSynced(rec.key);
+          save(); render();
+          toast(t('create.recovered', { id: cid }));
+          break;
+        }
+      }
+    } catch { /* RPC hiccup: next boot / manual retry still recovers */ }
+  }
+}
+
 // Restore beneficiary pre-fill for returning demo users.
 if (!form.beneficiary) form.beneficiary = challengerAccount() ? (friendAccount()?.publicKey ?? '') : (state.counterparty ?? '');
 render();
@@ -2763,6 +2815,7 @@ void importInvite().then(async (imported) => {
     // instead of leaving them at the top of the hero on mobile.
     document.getElementById('arena')?.scrollIntoView({ behavior: 'smooth' });
   }
+  await recoverPendingCreates();
   await syncChallengesFromChain(true);
   render();
 });

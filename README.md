@@ -189,7 +189,10 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
   architecture is deliberately just a static frontend + the Soroban
   contract. Contract storage on-chain is the single source of truth
   (challenges, jury pools, votes, bonds); the browser holds only demo
-  keys and local UI state, and talks to Stellar RPC directly. There is
+  keys and local UI state, and talks to Stellar RPC directly. That
+  includes juror vote salts: clear the browser before revealing and
+  that vote can never be revealed (the commitment stays on-chain,
+  unrevealable). There is
   no server to run, secure, or pay for, and none is planned.
 - **Proof photos live off-chain, and IPFS is not planned.** The photo's
   sha256 hash is anchored on-chain (`pop-photo://sha256/<hash>` URI) and

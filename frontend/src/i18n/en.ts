@@ -204,6 +204,8 @@ export const en = {
   'accept.declineFriend': '🙅 Friend: decline (full refund)',
   'accept.settleRefund': '↩️ Settle — refund',
   'accept.terms': '<b>Terms the friend accepts:</b> stake {stake} XLM + {fee} XLM jury-fee deposit are locked. After proof is posted, the friend has <b>{window}</b> to object (demo-shortened; production would be hours) — no objection means the proof passes by default and everything refunds. Objecting posts a {fee} XLM deposit and convenes 3 jurors from the challenger’s demo pool (production: a public bonded pool); the loser pays the jury, the winner’s deposit refunds. No proof by the deadline pays the stake to the friend automatically.',
+  'accept.waitingNext': 'What happens next: send the invite link below to your friend. Nothing is timed yet — the proof clock only starts when they accept. This page checks the chain every few seconds, so their accept shows up here automatically; refreshing is safe, your challenge is saved.',
+  'object.waitingNext': 'What happens next: if the window closes with no objection, the proof passes by default and everything refunds — click Settle then. This page syncs from the chain automatically; refreshing is safe.',
   'accept.sameDeviceHint': 'Same device? Just click as your friend (demo). Real friend elsewhere? Send the invite link below.',
   'accept.notDemoHint': 'This address isn’t one of your demo accounts, so there is no invite link: only its owner can accept.',
 
