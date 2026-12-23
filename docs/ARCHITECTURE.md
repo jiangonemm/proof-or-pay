@@ -172,11 +172,19 @@ so a third language is a data change, not a code change:
   pills, role switch, wallet chip showing the current role's demo account
   and balance, language), slim hero (one line, one sentence, Stake it /
   See how it works), a 4-step flow bar (stake → friend accepts → proof →
-  verdict/settle) with a per-role guide line, create + arena, accounts +
+  verdict/settle) with a per-role guide line that follows the case state
+  (e.g. the juror guide switches once court opens), create + arena, accounts +
   transaction log (trimmed with show-more), the merged replay/how-it-works
   section (the 5 rules are chapters of the 30-second replay), jury pool
   (first 4 + expand), challenges & leaderboard (first 3 + expand), footer
   with GitHub + contract links. No marquee/banner; GitHub lives in the footer.
+  Role switches scroll to that role's action area (create for the challenger,
+  arena for friend/juror) with `scroll-margin-top` clearing the sticky header;
+  the wallet chip balance cache is invalidated after every transaction (plus
+  a delayed re-read for Horizon ingestion lag) and on role switch. A reload
+  mid-create is recovered by re-scanning unsynced create idempotency records
+  every 5s until the challenge lands on chain or the attempt provably
+  expires — a single boot-time scan raced ledger close and lost it.
 - Scope: every user-facing string goes through the catalog — nav, hero,
   replay, forms, arena states, jury pool, leaderboard, toasts, errors,
   countdowns, status labels. Proper nouns (Proof or Pay, Stellar, XLM,

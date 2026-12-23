@@ -94,6 +94,25 @@ export function idemMatches(
       (rec.status === 'confirmed' && !rec.synced));
 }
 
+/**
+ * Refresh-during-create recovery state for one idempotency record.
+ * 'scan': keep asking the chain (the tx may not have landed yet when the
+ * page reloads — a single boot-time scan races ledger close and loses the
+ * challenge). 'expired': a pending/unknown attempt older than the tx
+ * validity window can never land, so stop scanning and let it be marked
+ * failed. A 'confirmed' record DID land, so it scans until synced no
+ * matter how old it is. 'done': nothing to recover.
+ */
+export function pendingCreateRecoveryState(
+  rec: { status: string; synced?: boolean; createdAt: number },
+  now: number,
+  validityMs: number,
+): 'scan' | 'expired' | 'done' {
+  if (rec.synced || rec.status === 'failed') return 'done';
+  if (rec.status === 'confirmed') return 'scan';
+  return now - rec.createdAt > validityMs ? 'expired' : 'scan';
+}
+
 /** Stellar sequence collisions are safe to retry with a fresh sequence. */
 export function isBadSequenceError(e: unknown): boolean {
   return /tx_bad_seq|bad_seq|sequence.*(mismatch|too (low|high))|invalid sequence/i.test(String(e));

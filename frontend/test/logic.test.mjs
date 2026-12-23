@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   appealFeeInRewardPool, canExportInviteSecret, idemMatches,
-  isBadSequenceError, sanitizeInvite, settlementKind,
+  isBadSequenceError, pendingCreateRecoveryState, sanitizeInvite, settlementKind,
 } from '../src/logic.ts';
 
 test('A3: settled FAIL with no local votes is fail, never refunded', () => {
@@ -45,4 +45,18 @@ test('appeal fee joins pool only when appellant ultimately loses', () => {
   assert.equal(appealFeeInRewardPool({ ...base, outcome: 2, appellant: 'GC' }), true);
   assert.equal(appealFeeInRewardPool({ ...base, outcome: 2, appellant: 'GB' }), false);
   assert.equal(appealFeeInRewardPool({ ...base, round: 1, outcome: 2, appellant: 'GC' }), false);
+});
+
+test('refresh-during-create recovery keeps scanning until landed or expired', () => {
+  const validity = 180_000;
+  const now = 1_000_000;
+  // Reloaded while the tx is still in flight: must keep scanning, not give up.
+  assert.equal(pendingCreateRecoveryState({ status: 'pending', createdAt: now - 5_000 }, now, validity), 'scan');
+  assert.equal(pendingCreateRecoveryState({ status: 'unknown', createdAt: now - 60_000 }, now, validity), 'scan');
+  // Past tx validity and never landed: stop, mark failed.
+  assert.equal(pendingCreateRecoveryState({ status: 'pending', createdAt: now - validity - 1 }, now, validity), 'expired');
+  // Confirmed = it landed; scan until synced however old.
+  assert.equal(pendingCreateRecoveryState({ status: 'confirmed', createdAt: now - 86_400_000 }, now, validity), 'scan');
+  assert.equal(pendingCreateRecoveryState({ status: 'confirmed', synced: true, createdAt: now }, now, validity), 'done');
+  assert.equal(pendingCreateRecoveryState({ status: 'failed', createdAt: now }, now, validity), 'done');
 });

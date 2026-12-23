@@ -1,6 +1,6 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
-import { appealFeeInRewardPool, canExportInviteSecret, idemMatches, isTerminalStatus, sanitizeInvite, settlementKind } from './logic';
+import { appealFeeInRewardPool, canExportInviteSecret, idemMatches, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, settlementKind } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
 import {
@@ -227,6 +227,20 @@ let showAllBoard = false;
 let showAllTx = false;
 let showAllAccounts = false;
 const balanceCache = new Map<string, { amount: number | null; at: number }>();
+let balanceRefreshTimer: number | undefined;
+/** Drop cached wallet balances so the chip re-reads Horizon after money
+ *  moves (create/accept/settle/…), plus one delayed re-read because
+ *  Horizon ingestion can lag the RPC confirmation by a few seconds and
+ *  would otherwise re-cache the pre-tx balance for the full 20s TTL. */
+function invalidateBalances(): void {
+  balanceCache.clear();
+  window.clearTimeout(balanceRefreshTimer);
+  balanceRefreshTimer = window.setTimeout(() => {
+    balanceCache.clear();
+    const el = document.activeElement;
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement)) render();
+  }, 6000);
+}
 
 // Demo timing / contract minimums (kept in sync with the contract).
 const APPEAL_WINDOW_SECS = 60; // long enough for a judge to read the verdict and actually click Appeal; settle unlocks after
@@ -529,6 +543,7 @@ async function runIdempotentTx<T>(spec: IdemSpec<T>): Promise<IdemResult<T>> {
         detail: t('log.alreadyLanded'),
       });
       toast(t('toast.alreadyLanded'));
+      invalidateBalances();
       return { hash: existing.hash, value: resolved.value, recovered: true, idemKey: existing.key };
     }
     existing.status = 'failed'; // provably dead — a fresh attempt is safe
@@ -580,6 +595,7 @@ async function runIdempotentTx<T>(spec: IdemSpec<T>): Promise<IdemResult<T>> {
     rec.updatedAt = Date.now();
     save();
     logTx({ label: spec.label, hash, status: 'ok' });
+    invalidateBalances();
     return { hash, value: returnValue, recovered: false, idemKey: rec.key };
   } catch (e) {
     if (e instanceof InvokeError && e.hash) rec.hash = e.hash;
@@ -602,11 +618,13 @@ async function runIdempotentTx<T>(spec: IdemSpec<T>): Promise<IdemResult<T>> {
           rec.updatedAt = Date.now();
           save();
           logTx({ label: spec.label, hash: rec.hash, status: 'ok', detail: t('log.confirmedRecheck') });
+          invalidateBalances();
           return { hash: rec.hash, value: tx.returnValue, recovered: true, idemKey: rec.key };
         }
         if (tx.status === 'FAILED') { rec.status = 'failed'; save(); }
       } catch { /* stay unknown — retry resolves it */ }
     }
+    invalidateBalances(); // a failed attempt may still have paid network fees
     throw e;
   }
 }
@@ -869,6 +887,7 @@ async function startDemo(): Promise<void> {
     toast(t('demo.snagToast'), true);
   } finally {
     busy = '';
+    invalidateBalances(); // Friendbot funding + juror bonds moved money
     render();
   }
 }
@@ -881,6 +900,7 @@ function resetDemo(): void {
   demoStep = '';
   demoError = '';
   form.beneficiary = ''; form.proofCaption = ''; form.proofUri = '';
+  invalidateBalances();
   render();
   toast(t('demo.resetToast'));
 }
@@ -1032,6 +1052,9 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
   } finally {
     busy = '';
     render();
+    // Ambiguous failure may still land: keep scanning for it (same
+    // recovery as refresh-during-create) instead of waiting for a reload.
+    scheduleCreateRecovery();
   }
 }
 
@@ -1808,6 +1831,16 @@ function flowStep(ch: Challenge | undefined): number {
   return 4;
 }
 
+/** Guide line follows the case, not just the role: the static juror text
+ *  ("no case open yet") must not survive the court actually opening. */
+function roleGuideKey(ch: Challenge | undefined): MessageKey {
+  if (state.role === 'juror' && ch && !ch.example && (ch.status === 2 || ch.status === 3)) {
+    return 'roleGuide.jurorCourt';
+  }
+  if (state.role === 'friend' && ch && !ch.example && ch.status === 1) return 'roleGuide.friendProof';
+  return `roleGuide.${state.role}` as MessageKey;
+}
+
 function flowHtml(): string {
   const ch = activeChallenge();
   const now = flowStep(ch);
@@ -1818,7 +1851,7 @@ function flowHtml(): string {
       <span class="flow-step ${done || i + 1 < now ? 'done' : i + 1 === now ? 'now' : ''}">${done || i + 1 < now ? '✓' : '①②③④'[i]} ${label}</span>`).join('')}
     </div>
     <div class="flow-track"><div style="width:${done ? 100 : now * 25}%"></div></div>
-    <p class="role-guide">${t(`roleGuide.${state.role}` as MessageKey)}</p>
+    <p class="role-guide">${t(roleGuideKey(ch))}</p>
   </div>`;
 }
 
@@ -2113,7 +2146,7 @@ function inviteHtml(ch: Challenge): string {
 function activeChallengeHtml(): string {
   const ch = activeChallenge();
   if (!ch) {
-    return `<div class="card"><span class="tag">${t('arena.tag')}</span>
+    return `<div class="card" id="arena"><span class="tag">${t('arena.tag')}</span>
       <h2>${t('arena.noChallenge')}</h2>
       <p class="sub">${t('arena.noChallengeSub')}</p>
       <div class="empty">${state.role === 'friend' ? t('arena.emptyFriend')
@@ -2347,6 +2380,7 @@ function createCardHtml(): string {
         ${busy === 'create' ? `<span class="spin">◌</span> ${t('create.locking')}` : t('create.lockNext')}</button>
       <button class="btn" data-action="timeout-demo" ${busy || !ready ? 'disabled' : ''}>${t('create.timeoutDemo')}</button>
     </div>
+    ${busy === 'create' ? `<p class="hint" role="status" style="margin-top:10px"><span class="spin">◌</span> ${t('create.waiting')}</p>` : ''}
     ${ready ? '' : `<p class="hint" style="margin-top:10px">${state.accounts.length
       ? t('create.hintFinishSetup') : t('create.hintStartDemo')}</p>`}
   </div>`;
@@ -2581,13 +2615,19 @@ document.addEventListener('click', (ev) => {
       case 'replay-next': setReplay(Math.min(REPLAY_COUNT - 1, replayStep + 1), replayPlaying); break;
       case 'replay-goto': setReplay(Number(target.dataset.step ?? 0), replayPlaying); break;
       case 'reset-demo': resetDemo(); break;
-      case 'role':
+      case 'role': {
         state.role = (target.dataset.role as Role) ?? 'challenger';
+        invalidateBalances(); // chip now shows a different account: re-read it
         save(); render();
-        document.getElementById('play')?.scrollIntoView({ behavior: 'smooth' });
+        // Land on the area that role acts in: challenger creates, friend
+        // and juror decide in the arena (on mobile #play is a screen away
+        // from the buttons they came for).
+        document.getElementById(state.role === 'challenger' ? 'create' : 'arena')
+          ?.scrollIntoView({ behavior: 'smooth' });
         break;
+      }
       case 'role-juror':
-        state.role = 'juror'; save(); render();
+        state.role = 'juror'; invalidateBalances(); save(); render();
         document.getElementById('arena')?.scrollIntoView({ behavior: 'smooth' });
         break;
       case 'lang': {
@@ -2694,6 +2734,7 @@ document.addEventListener('input', (ev) => {
   if (field === 'actingJuror') {
     state.actingJuror = el.value;
     pendingVote = null;
+    invalidateBalances();
     save(); render();
     return;
   }
@@ -2773,7 +2814,7 @@ async function syncChallengesFromChain(includeTerminal = false): Promise<void> {
         else if (isTerminal(ch.status)) toast(t('sync.settled', { id: ch.id, status: statusLabel(ch.status) }));
       }
     }
-    if (changed) render();
+    if (changed) { invalidateBalances(); render(); }
   } finally {
     syncing = false;
   }
@@ -2798,56 +2839,119 @@ window.addEventListener('storage', (ev) => {
   if (ev.key !== LS_KEY || busy) return;
   state = loadState();
   render();
+  scheduleCreateRecovery(); // the other tab may have left a create in flight
 });
 
 /** Refresh-during-create recovery: the idem record is persisted before the
  *  tx is sent, but the Challenge object only exists after it confirms.
  *  A reload in between used to hide a live on-chain challenge until the
  *  user retried the exact same create. On boot, scan unsynced create
- *  records, ask the chain, and materialize any challenge that landed. */
-async function recoverPendingCreates(): Promise<void> {
-  if (!deployed() || busy) return;
+ *  records, ask the chain, and materialize any challenge that landed.
+ *
+ *  The scan must REPEAT, not run once: refreshing mid-create reloads the
+ *  page while the tx is still in flight, so a single boot-time scan races
+ *  ledger close, finds nothing, and (before this fix) never looked again
+ *  — the challenge stayed lost even though it landed seconds later.
+ *  Retries run every 5s until every record is synced, provably expired
+ *  (pending/unknown past the tx validity window: it can never land), or
+ *  the retry budget runs out; a confirmed record scans until synced. */
+let recoveringCreates = false;
+async function recoverPendingCreates(): Promise<boolean> {
+  if (!deployed() || recoveringCreates) return false;
   const pending = (state.idem ?? []).filter((r) =>
-    r.op === 'create_challenge' && !r.synced && r.status !== 'failed' && r.meta?.goal);
-  for (const rec of pending) {
-    const mePk = rec.target.replace('challenger:', '');
-    if (!accountByKey(mePk)) continue;
-    try {
-      const count = Number(await chain.challengeCount(mePk) as bigint);
-      const baseline = Number(rec.meta?.baselineCount);
-      const from = Number.isFinite(baseline) ? baseline + 1 : Math.max(1, count - 19);
-      for (let cid = count; cid >= from; cid--) {
-        if (state.challenges.some((c) => c.id === cid && !c.example)) { markIdemSynced(rec.key); break; }
-        let raw: Record<string, unknown>;
-        try { raw = (await chain.getChallenge(mePk, cid)) as Record<string, unknown>; } catch { continue; }
-        if (String(raw.challenger) === mePk &&
-            String(raw.pool_id) === String(rec.meta?.poolId) &&
-            String(raw.goal) === String(rec.meta?.goal) &&
-            String(raw.beneficiary) === String(rec.meta?.beneficiary) &&
-            String(raw.stake) === String(rec.meta?.stakeStroops)) {
-          const ch: Challenge = {
-            id: cid, challenger: mePk, challengerLabel: 'You',
-            beneficiary: String(rec.meta?.beneficiary), beneficiaryLabel: labelFor(String(rec.meta?.beneficiary)),
-            goal: String(rec.meta?.goal),
-            stakeXlm: Number(rec.meta?.stakeStroops) / 1e7, feeXlm: Number(rec.meta?.feeStroops ?? 0) / 1e7,
-            deadline: 0, code: '', status: 0, proofHash: '', proofUri: '', jury: [], round: 1,
-            outcome: 0, votes: {}, createdAt: rec.createdAt, poolId: String(rec.meta?.poolId ?? ''),
-            voteWindowSecs: VOTE_WINDOW_SECS, voteDeadline: null,
-            appealWindowSecs: APPEAL_WINDOW_SECS, appealDeadline: null,
-            objectionWindowSecs: OBJECTION_WINDOW_SECS, objectionDeadline: null,
-            acceptDeadline: null,
-          };
-          state.challenges.unshift(ch);
-          state.activeChallengeId = cid;
-          await refreshFromChain(ch);
-          markIdemSynced(rec.key);
-          save(); render();
-          toast(t('create.recovered', { id: cid }));
-          break;
+    r.op === 'create_challenge' && r.meta?.goal &&
+    pendingCreateRecoveryState(r, Date.now(), TX_VALIDITY_MS + TX_GRACE_MS) !== 'done');
+  if (!pending.length) return false;
+  if (busy) return true; // a write is in flight; retry on the next tick
+  recoveringCreates = true;
+  let stillPending = false;
+  try {
+    for (const rec of pending) {
+      const mePk = rec.target.replace('challenger:', '');
+      if (!accountByKey(mePk)) continue;
+      const recovery = pendingCreateRecoveryState(rec, Date.now(), TX_VALIDITY_MS + TX_GRACE_MS);
+      try {
+        const count = Number(await chain.challengeCount(mePk) as bigint);
+        const baseline = Number(rec.meta?.baselineCount);
+        // The recovered challenge was created right after the baseline
+        // snapshot, so scan upward from there (capped) instead of down
+        // from the newest id — and never stop at an unrelated local
+        // challenge in the range, which used to mark the record synced
+        // and abandon the real one below it.
+        const from = Number.isFinite(baseline) ? baseline + 1 : Math.max(1, count - 19);
+        const to = Math.min(count, from + 79);
+        let found = false;
+        for (let cid = from; cid <= to; cid++) {
+          const local = state.challenges.find((c) => c.id === cid && !c.example);
+          if (local) {
+            if (local.goal === String(rec.meta?.goal) && local.beneficiary === String(rec.meta?.beneficiary)) {
+              markIdemSynced(rec.key); found = true; break;
+            }
+            continue;
+          }
+          let raw: Record<string, unknown>;
+          try { raw = (await chain.getChallenge(mePk, cid)) as Record<string, unknown>; } catch { continue; }
+          if (String(raw.challenger) === mePk &&
+              String(raw.pool_id) === String(rec.meta?.poolId) &&
+              String(raw.goal) === String(rec.meta?.goal) &&
+              String(raw.beneficiary) === String(rec.meta?.beneficiary) &&
+              String(raw.stake) === String(rec.meta?.stakeStroops)) {
+            const ch: Challenge = {
+              id: cid, challenger: mePk, challengerLabel: 'You',
+              beneficiary: String(rec.meta?.beneficiary), beneficiaryLabel: labelFor(String(rec.meta?.beneficiary)),
+              goal: String(rec.meta?.goal),
+              stakeXlm: Number(rec.meta?.stakeStroops) / 1e7, feeXlm: Number(rec.meta?.feeStroops ?? 0) / 1e7,
+              deadline: 0, code: '', status: 0, proofHash: '', proofUri: '', jury: [], round: 1,
+              outcome: 0, votes: {}, createdAt: rec.createdAt, poolId: String(rec.meta?.poolId ?? ''),
+              voteWindowSecs: VOTE_WINDOW_SECS, voteDeadline: null,
+              appealWindowSecs: APPEAL_WINDOW_SECS, appealDeadline: null,
+              objectionWindowSecs: OBJECTION_WINDOW_SECS, objectionDeadline: null,
+              acceptDeadline: null,
+            };
+            state.challenges.unshift(ch);
+            state.activeChallengeId = cid;
+            await refreshFromChain(ch);
+            markIdemSynced(rec.key);
+            invalidateBalances();
+            save(); render();
+            toast(t('create.recovered', { id: cid }));
+            found = true;
+            break;
+          }
         }
+        if (!found) {
+          if (recovery === 'expired') {
+            // Past the tx timeout and not on chain: it never landed.
+            rec.status = 'failed'; rec.updatedAt = Date.now(); save();
+          } else {
+            stillPending = true; // may still land — scan again next tick
+          }
+        }
+      } catch {
+        stillPending = true; // RPC hiccup: retry on the next tick
       }
-    } catch { /* RPC hiccup: next boot / manual retry still recovers */ }
+    }
+  } finally {
+    recoveringCreates = false;
   }
+  return stillPending;
+}
+
+let createRecoveryTimer: number | undefined;
+let createRecoveryTicks = 0;
+function scheduleCreateRecovery(): void {
+  if (createRecoveryTimer !== undefined) return;
+  const tick = async (): Promise<void> => {
+    createRecoveryTimer = undefined;
+    const stillPending = await recoverPendingCreates();
+    // ~10 minutes of retries covers the 120s tx validity + grace with
+    // room for slow RPC; confirmed records resolve on the first scan
+    // that reaches the chain, so this cap only bounds a dead network.
+    if (stillPending && ++createRecoveryTicks < 120) {
+      createRecoveryTimer = window.setTimeout(() => { void tick(); }, 5000);
+    }
+  };
+  createRecoveryTimer = window.setTimeout(() => { void tick(); }, 0);
 }
 
 // Restore beneficiary pre-fill for returning demo users.
@@ -2860,7 +2964,7 @@ void importInvite().then(async (imported) => {
     // instead of leaving them at the top of the hero on mobile.
     document.getElementById('arena')?.scrollIntoView({ behavior: 'smooth' });
   }
-  await recoverPendingCreates();
+  scheduleCreateRecovery();
   await syncChallengesFromChain(true);
   render();
 });

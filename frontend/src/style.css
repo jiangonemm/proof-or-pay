@@ -233,9 +233,11 @@ footer a{color:var(--lime)}
 .replay-dot.now{background:var(--coral);transform:scale(1.25)}
 @media(max-width:640px){.replay-stage{grid-template-columns:1fr}.replay-icon{font-size:3.4rem;padding:14px 0}}
 
-/* sticky header: keep the promise itself in view when jumping to the arena */
-#arena{scroll-margin-top:90px}
-@media(max-width:640px){#arena{scroll-margin-top:150px}}
+/* sticky header: anchored sections must land below it, not under it —
+   every scrollIntoView target (#create/#arena/#replay/#pool/#challenges/
+   #play), not just the arena. Mobile header wraps taller (wallet+lang). */
+#play,#create,#arena,#replay,#pool,#challenges{scroll-margin-top:96px}
+@media(max-width:640px){#play,#create,#arena,#replay,#pool,#challenges{scroll-margin-top:176px}}
 
 /* phones: toast drops in from the top, clear of the buttons it talks about */
 @media(max-width:640px){
