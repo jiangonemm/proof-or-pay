@@ -49,7 +49,14 @@ abandoned, do not count, and their invite links are expired.
 - To execute, JIANG confirms: stake amount (XLM), fee deposit, and
   whether Daisy uses the demo invite identity or her own address.
 
-## Case 2 — 20 real people, one promise each
+## Case 2 — 6 real people, one promise each
+
+Roster (confirmed 2026-12-24): JIANG, Daisy, Michael, Tom, Miki, Jerry.
+Each person stakes testnet XLM on one promise of their own and is
+watched by another person in the group. If anyone objects, the jury is
+the simulated seed pool, as everywhere else in this demo — none of the
+six sits as a juror. Nothing below has been run yet: the rows are
+filled in only after a challenge actually happens on chain.
 
 Invite message (Chinese, copy-paste):
 
@@ -71,26 +78,12 @@ Invite message (English):
 
 | # | Person (nickname) | Promise | Stake (XLM) | Friend accepted? | Proof submitted? | Objected? | Outcome | Challenge ID | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| 1 | | | | | | | | | |
-| 2 | | | | | | | | | |
-| 3 | | | | | | | | | |
-| 4 | | | | | | | | | |
-| 5 | | | | | | | | | |
-| 6 | | | | | | | | | |
-| 7 | | | | | | | | | |
-| 8 | | | | | | | | | |
-| 9 | | | | | | | | | |
-| 10 | | | | | | | | | |
-| 11 | | | | | | | | | |
-| 12 | | | | | | | | | |
-| 13 | | | | | | | | | |
-| 14 | | | | | | | | | |
-| 15 | | | | | | | | | |
-| 16 | | | | | | | | | |
-| 17 | | | | | | | | | |
-| 18 | | | | | | | | | |
-| 19 | | | | | | | | | |
-| 20 | | | | | | | | | |
+| 1 | JIANG | | | | | | | | not run yet |
+| 2 | Daisy | | | | | | | | not run yet |
+| 3 | Michael | | | | | | | | not run yet |
+| 4 | Tom | | | | | | | | not run yet |
+| 5 | Miki | | | | | | | | not run yet |
+| 6 | Jerry | | | | | | | | not run yet |
 
 Rules: real promises only, no fake proofs; record objections honestly;
 screenshots only with the person's permission.
