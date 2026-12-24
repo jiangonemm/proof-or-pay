@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
   INCLUSION_FEE_BIDS, inclusionFeeBid, inviteMatchesContract, isBadSequenceError, isInsufficientFeeError, pendingCreateRecoveryState,
-  isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofDeadlineMissed, proofPhotoTooSmall, revealIsOpen,
+  isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofDeadlineMissed, proofPhotoTooSmall, revealIsOpen, commitIsOpen,
   sanitizeInvite, setVoteSelection, settlementKind,
 } from '../src/logic.ts';
 
@@ -190,4 +190,12 @@ test('split deadlines: reveal opens only when all commit or the commit deadline 
   assert.equal(revealIsOpen(1, 3, deadline + 1, deadline), true);
   assert.equal(revealIsOpen(1, 3, deadline + 1, null), false);
   assert.equal(revealIsOpen(0, 0, deadline + 1, deadline), true);
+});
+
+test('commit closes after commit deadline (no late vote button)', () => {
+  const d = 1_000_000;
+  assert.equal(commitIsOpen(d - 1, d), true);
+  assert.equal(commitIsOpen(d, d), true);
+  assert.equal(commitIsOpen(d + 1, d), false);
+  assert.equal(commitIsOpen(d + 1, null), true);
 });

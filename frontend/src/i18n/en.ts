@@ -328,6 +328,7 @@ export const en = {
   'jury.commitHint': 'Only sha256(vote ‖ salt ‖ your address ‖ challenge id) goes on-chain. Nobody — not even the other jurors — can see or copy your vote until reveal.',
   'jury.commitPending': '⏳ {name}’s commit didn’t confirm yet. Retry reuses the exact same blind commitment and checks the chain first — it can’t double-commit.',
   'jury.commitRetry': '🔒 Retry commit (same blind vote)',
+  'jury.commitClosed': '⏰ Commit phase is over — {name} didn’t lock a vote in time, so this seat can no longer vote. Reveal is open for the jurors who committed.',
   'jury.submitting': 'Submitting…',
   'jury.pickNext': 'Pick for the next juror: {name} — choose Pass or Fail, then commit.',
   'jury.otherDeviceReveal': '🔒 {name} voted on another device. Only that device can reveal this vote.',

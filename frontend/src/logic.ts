@@ -216,6 +216,10 @@ export function proofDeadlineMissed(status: number, nowMs: number, deadlineMs: n
  * enforces the same gate with TooEarly). A missing commit deadline
  * (unsynced challenge) keeps reveal locked until all commit.
  */
+export function commitIsOpen(nowMs: number, commitDeadlineMs: number | null | undefined): boolean {
+  return !commitDeadlineMs || nowMs <= commitDeadlineMs;
+}
+
 export function revealIsOpen(
   committed: number, jurySize: number, nowMs: number, commitDeadlineMs: number | null | undefined,
 ): boolean {

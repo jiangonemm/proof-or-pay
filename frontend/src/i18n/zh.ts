@@ -332,6 +332,7 @@ export const zh: Record<MessageKey, string> = {
   'jury.commitHint': '上链的只有 sha256(投票 ‖ 盐 ‖ 你的地址 ‖ 挑战编号)。没人——包括其他陪审员——能在揭晓前看到或抄走你的票。',
   'jury.commitPending': '⏳ {name}的投票还没确认。重试会用完全相同的盲投承诺，并先查链——不会重复投票。',
   'jury.commitRetry': '🔒 重试提交（同一张盲票）',
+  'jury.commitClosed': '⏰ 提交阶段已结束——{name}没能按时锁定投票，这个席位不能再投票了。已提交的陪审员现在可以揭晓。',
   'jury.submitting': '提交中…',
   'jury.pickNext': '请为下一位陪审员选择：{name}——选通过或不通过，再提交。',
   'jury.otherDeviceReveal': '🔒 {name}在另一台设备投的票。只有那台设备能揭晓。',

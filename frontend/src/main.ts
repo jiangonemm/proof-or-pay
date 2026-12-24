@@ -1,7 +1,7 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
 import {
-  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed, revealIsOpen, isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofPhotoTooSmall,
+  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed, revealIsOpen, commitIsOpen, isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofPhotoTooSmall,
 } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
@@ -2329,6 +2329,7 @@ function activeChallengeHtml(): string {
     const jurySize = ch.jury.length;
     const allCommitted = jurySize > 0 && committed === jurySize;
     const revealOpen = revealIsOpen(committed, jurySize, now, ch.commitDeadline);
+    const commitOpen = commitIsOpen(now, ch.commitDeadline);
     const voteExpired = Boolean(ch.revealDeadline && now > ch.revealDeadline);
     const phaseDeadline = revealOpen ? ch.revealDeadline : ch.commitDeadline;
     const votableHere = ch.jury.some((k) => accountByKey(k) && (!ch.votes[k]?.commitHash || ch.votes[k]?.pending));
@@ -2351,7 +2352,9 @@ function activeChallengeHtml(): string {
         <select id="actingJuror" data-field="actingJuror">
           ${ch.jury.map((k) => `<option value="${esc(k)}" ${k === acting ? 'selected' : ''}>${esc(labelFor(k))}${accountByKey(k)?.kind === 1 ? t('jury.aiSuffix') : ''}</option>`).join('')}
         </select>
-        ${!actingRec?.commitHash ? `
+        ${!actingRec?.commitHash && !commitOpen ? `
+          <p class="sub" style="margin-top:12px">${t('jury.commitClosed', { name: esc(labelFor(acting)) })}</p>`
+        : !actingRec?.commitHash ? `
           ${pickNextJurorFor === acting && pendingVote === null && busy !== 'commit'
             ? `<p class="hint" role="status" style="margin-top:12px">${t('jury.pickNext', { name: esc(labelFor(acting)) })}</p>` : ''}
           <div class="vote-row">
@@ -2375,7 +2378,7 @@ function activeChallengeHtml(): string {
         <p class="sub">${t('jury.blindSub', { total: jurySize })}</p>
         <button class="btn" data-action="role-juror">${t('jury.switchView')}</button>`}
       ${voteExpired ? '' : `<div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
-        ${committed < jurySize && votableHere ? `<button class="btn small" data-action="auto-commit" ${busy ? 'disabled' : ''}>${t('jury.autoCommit')}</button>` : ''}
+        ${committed < jurySize && votableHere && commitOpen ? `<button class="btn small" data-action="auto-commit" ${busy ? 'disabled' : ''}>${t('jury.autoCommit')}</button>` : ''}
         ${revealableHere && revealOpen ? `<button class="btn small lime" data-action="auto-reveal" ${busy ? 'disabled' : ''}>${t('jury.autoReveal')}</button>` : ''}
       </div>
       ${!allCommitted && !votableHere ? `<p class="hint">${t('jury.remainingElsewhere', { n: jurySize - committed })}</p>` : ''}

@@ -98,7 +98,7 @@ outside `#app`, so re-rendering never wipes a toast.
   event delegation. Simulation mode mirrors the same state machine locally so the UI is
   identical in both modes.
 - `src/i18n/` — message catalogs + registry. `en.ts` is the source of truth
-  (549 strings, exports `MessageKey`); `zh.ts` (549 strings) is `Record<MessageKey, string>`
+  (550 strings, exports `MessageKey`); `zh.ts` (550 strings) is `Record<MessageKey, string>`
   so missing translations fail the build; `index.ts` holds the `LOCALES`
   registry, `t(key, params)` with `{name}` interpolation, locale detection
   (saved choice → browser language → English) and persistence

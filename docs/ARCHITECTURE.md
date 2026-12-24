@@ -169,8 +169,8 @@ is final and immediately settleable (see the finality tradeoff in §6).
 The UI is fully localized — **English and Simplified Chinese** today, built
 so a third language is a data change, not a code change:
 
-- `frontend/src/i18n/en.ts` — source-of-truth catalog (549 strings) and the
-  `MessageKey` type. `frontend/src/i18n/zh.ts` (also 549 strings) is typed
+- `frontend/src/i18n/en.ts` — source-of-truth catalog (550 strings) and the
+  `MessageKey` type. `frontend/src/i18n/zh.ts` (also 550 strings) is typed
   `Record<MessageKey, string>`, so a missing or misspelled translation is a
   **compile error**, not a runtime blank.
 - `frontend/src/i18n/index.ts` — the `LOCALES` registry plus `t(key, params)`
