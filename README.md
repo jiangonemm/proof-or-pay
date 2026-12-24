@@ -50,7 +50,7 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
    loops, loser-pays-jury both ways, pool isolation, vote-deadline
    settlement, copied-commit rejection, party exclusion, parameter caps,
    and final immediately-settleable verdicts) and
-   `cd frontend && npm test` (7 logic tests + i18n parity: cross-device verdict display,
+   `cd frontend && npm test` (12 logic tests + i18n parity, 13 in total: cross-device verdict display,
    invite secret export guard, invite sanitization, contract-bound v3 invites,
    concurrent-create idempotency, vote-pick persistence, refresh recovery).
 
@@ -155,7 +155,7 @@ The escrow part is trivial and copyable. The verification network is the
 product: group buys, second-hand inspection, creator deliverables can all
 plug into the same jury pool later.
 
-## Run it
+## How to run
 
 Frontend (judge demo — generates testnet demo accounts in your browser,
 Friendbot-funds them, registers a jury pool, no wallet needed):
@@ -166,7 +166,7 @@ cd frontend && npm install && npm run dev
 
 The UI ships in **English and 中文** (switch in the header; default follows
 the browser language, choice persists in localStorage). All copy lives in
-typed message catalogs — `frontend/src/i18n/en.ts` (source of truth, 524
+typed message catalogs — `frontend/src/i18n/en.ts` (source of truth, 541
 strings) and `frontend/src/i18n/zh.ts` — so adding a language is one new
 catalog file plus one registry line in `frontend/src/i18n/index.ts`
 (see Architecture §3).
