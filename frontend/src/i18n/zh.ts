@@ -317,7 +317,7 @@ export const zh: Record<MessageKey, string> = {
 
   // --- jury / voting (status 2) ---
   'jury.title': '陪审团 · 3人裁决就是终审',
-  'jury.commitDeadline': '⏳ 提交阶段：还剩<span class="countdown {urgent}" data-countdown="{deadline}">{left}</span>锁定投票。3 人都提交或到截止才开放揭晓——没人能在锁票前看到别人的票。',
+  'jury.commitDeadline': '⏳ 提交阶段：<span class="countdown {urgent}" data-countdown="{deadline}">{left}</span>，到点锁票。3 人都提交或到截止才开放揭晓——没人能在锁票前看到别人的票。',
   'jury.revealDeadline': '⏳ 揭晓阶段：<span class="countdown {urgent}" data-countdown="{deadline}">{left}</span>——之后谁都能按已揭晓的票结算。',
   'jury.deadlinePassed': '⏰ 投票截止时间已过',
   'jury.deadlinePassedSub': '按时揭晓了 {revealed}/{total} 票。现在结算，按已揭晓的票裁决。',
@@ -337,6 +337,7 @@ export const zh: Record<MessageKey, string> = {
   'jury.pickNext': '请为下一位陪审员选择：{name}——选通过或不通过，再提交。',
   'jury.otherDeviceReveal': '🔒 {name}在另一台设备投的票。只有那台设备能揭晓。',
   'jury.committedAllIn': '🔒 {name}已投票。都投完了——揭晓时间！',
+  'jury.committedDeadlineOpen': '🔓 {name} 已提交。提交截止已过，还有 {n} 位没提交——已提交的票现在可以揭晓。',
   'jury.committedWaiting': '🔒 {name} 已提交。还有 {n} 位陪审员没提交——所有人提交或提交截止前揭晓锁定，没人能跟风已揭晓的票。',
   'jury.revealMine': '🔓 揭晓我的票',
   'jury.revealLockedBtn': '🔒 揭晓锁定——等所有人提交',
@@ -353,6 +354,7 @@ export const zh: Record<MessageKey, string> = {
   'juror.votedFail': '❌ 投了不通过',
   'juror.stampPass': '通过',
   'juror.stampFail': '不通过',
+  'juror.missedCommit': '⏰ 错过提交截止',
   'juror.commitUnconfirmed': '⏳ 投票未确认 — 重试安全',
   'juror.committedBlind': '🔒 已投票（盲投）',
   'juror.bondRep': '保证金 {bond} XLM · 声誉 {rep}',
@@ -584,6 +586,7 @@ export const zh: Record<MessageKey, string> = {
   'toast.committed': '🔒 {name}已投票——揭晓前一直是盲的。',
   'toast.committedNext': '🔒 {name}已投票——揭晓前一直是盲的。请为下一位陪审员选择：{next}。',
   'toast.revealed': '🔓 投票已揭晓。',
+  'toast.commitClosed': '⏰ 提交截止已过——不能再提交投票了。请揭晓已提交的票。',
   'toast.revealLocked': '🔒 揭晓锁定：还有 {n} 位陪审员没提交。所有人提交或提交截止后开放。',
   'toast.alreadyLanded': '♻️ 那笔早就上链了——已同步你的页面，没有重复扣钱。',
   'toast.retryingConcurrent': '⏳ 有人同一时刻抢先了——自动重试中。押金还没扣。',

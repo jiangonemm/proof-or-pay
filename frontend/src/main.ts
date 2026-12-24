@@ -1480,6 +1480,9 @@ async function commitVote(ch: Challenge, jurorKey: string, vote: boolean): Promi
   if (!juror) { toast(t('toast.notDemoJuror'), true); return false; }
   const existing = ch.votes[jurorKey];
   if (existing?.commitHash && !existing.pending) return false; // already committed — idempotent no-op
+  // The contract refuses any commit after the commit deadline. Don't create
+  // a local commitment for a vote that can no longer land.
+  if (!commitIsOpen(chainNowMs(), ch.commitDeadline)) { toast(t('toast.commitClosed'), true); return false; }
   // Persist salt+hash BEFORE sending. A retry after an ambiguous failure
   // must reuse this exact commitment: a fresh salt would revert with
   // AlreadyCommitted on-chain and could never be revealed.
@@ -1727,7 +1730,8 @@ async function autoReveal(ch: Challenge): Promise<void> {
   render();
   try {
     for (const key of ch.jury) {
-      if (ch.votes[key]?.saltHex && !ch.votes[key]?.revealed) {
+      // A commit that never confirmed has nothing on chain to reveal.
+      if (ch.votes[key]?.saltHex && !ch.votes[key]?.pending && !ch.votes[key]?.revealed) {
         await revealVote(ch, key);
         render();
         await sleep(250);
@@ -2067,12 +2071,15 @@ function jurorCardHtml(ch: Challenge, key: string): string {
   const rec = ch.votes[key];
   const kind = acc?.kind ?? 0;
   let cls = '';
-  let stateText = t('juror.waitingCommit');
+  const missed = ch.status === 2 && (!rec?.commitHash || rec.pending) && !commitIsOpen(chainNowMs(), ch.commitDeadline);
+  let stateText = t(missed ? 'juror.missedCommit' : 'juror.waitingCommit');
   let stamp = '';
   if (rec?.revealed) {
     cls = rec.vote ? 'revealed-pass' : 'revealed-fail';
     stateText = rec.vote ? t('juror.votedPass') : t('juror.votedFail');
     stamp = `<span class="stamp ${rec.vote ? 'pass' : 'fail'}">${rec.vote ? t('juror.stampPass') : t('juror.stampFail')}</span>`;
+  } else if (missed) {
+    cls = '';
   } else if (rec?.commitHash && rec.pending) {
     cls = 'committed';
     stateText = t('juror.commitUnconfirmed');
@@ -2333,7 +2340,7 @@ function activeChallengeHtml(): string {
     const voteExpired = Boolean(ch.revealDeadline && now > ch.revealDeadline);
     const phaseDeadline = revealOpen ? ch.revealDeadline : ch.commitDeadline;
     const votableHere = ch.jury.some((k) => accountByKey(k) && (!ch.votes[k]?.commitHash || ch.votes[k]?.pending));
-    const revealableHere = ch.jury.some((k) => ch.votes[k]?.saltHex && !ch.votes[k]?.revealed);
+    const revealableHere = ch.jury.some((k) => ch.votes[k]?.saltHex && !ch.votes[k]?.pending && !ch.votes[k]?.revealed);
     const majorityNeeded = Math.floor(jurySize / 2) + 1;
     // This identity's own uncommitted pick (null = not picked yet).
     const pendingVote = getVoteSelection(pendingVotes, ch.id, acting);
@@ -2352,7 +2359,7 @@ function activeChallengeHtml(): string {
         <select id="actingJuror" data-field="actingJuror">
           ${ch.jury.map((k) => `<option value="${esc(k)}" ${k === acting ? 'selected' : ''}>${esc(labelFor(k))}${accountByKey(k)?.kind === 1 ? t('jury.aiSuffix') : ''}</option>`).join('')}
         </select>
-        ${!actingRec?.commitHash && !commitOpen ? `
+        ${(!actingRec?.commitHash || actingRec.pending) && !commitOpen ? `
           <p class="sub" style="margin-top:12px">${t('jury.commitClosed', { name: esc(labelFor(acting)) })}</p>`
         : !actingRec?.commitHash ? `
           ${pickNextJurorFor === acting && pendingVote === null && busy !== 'commit'
@@ -2371,6 +2378,7 @@ function activeChallengeHtml(): string {
         : !actingRec.revealed ? `
           <p class="sub" style="margin-top:12px">${allCommitted
             ? t('jury.committedAllIn', { name: esc(labelFor(acting)) })
+            : !commitOpen ? t('jury.committedDeadlineOpen', { name: esc(labelFor(acting)), n: jurySize - committed })
             : t('jury.committedWaiting', { name: esc(labelFor(acting)), n: jurySize - committed })}</p>
           <button class="btn lime" data-action="reveal" ${busy || !revealOpen ? 'disabled' : ''}>${revealOpen ? t('jury.revealMine') : t('jury.revealLockedBtn')}</button>`
         : `<p class="sub" style="margin-top:12px">${t('jury.revealedCount', { revealed, total: jurySize })}</p>`}
