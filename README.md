@@ -61,10 +61,15 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
   `CDB2…SURK2` is preserved at git tag `v1-jury-always` with its deployment
   record in `deployments/testnet-v1-jury-always.json`.
 - Challenge #1 — friend objected, jury ruled 2–1 PASS, settled
-  immediately once all three had revealed, objector paid jury.
-- Challenge #2 — accepted, no proof, timeout auto-payout.
-- Challenge #3 — proof in, no objection, **default pass**, full refund.
-- Challenge #4 — friend declined, full refund.
+  immediately once all three had revealed, objector paid jury:
+  [create](https://stellar.expert/explorer/testnet/tx/475f2dee2d0826acd5172fd809a9573bc80c007749af5261f38fa21c41ca1937) · [accept](https://stellar.expert/explorer/testnet/tx/a705a871290daba60d7bdf78c2302845d8b16c74c669f8ab9faba91e4ed622b4) · [proof](https://stellar.expert/explorer/testnet/tx/f679e4a1593084633477b5d3a22dd3ff28c7da8eedc59bad34140ae952c06df1) · [object](https://stellar.expert/explorer/testnet/tx/d6a3bd8ce57da84a4a1c0d1b3b148a78cd60e573c545494053098e484ec6686b) ·
+  [commit 1](https://stellar.expert/explorer/testnet/tx/2cd8ed64b606ba7c72a31a246483761c6e595c1daa809c4a12f5038017b596d7) · [commit 2](https://stellar.expert/explorer/testnet/tx/64466520c0d1e8c880aac90aa6e583c4409164f5ba256979a15df0ce31eeb727) · [commit 3](https://stellar.expert/explorer/testnet/tx/ae7a53c8d05871f7cf93097f1a97e1f0ff0357d7b4e674d1fc0f0d58347ed9c8) · [reveal 1](https://stellar.expert/explorer/testnet/tx/f770b07c2bdfadbc006232d3ca16735e22a8820d345cf2ea3e0cd1418bef6ed0) · [reveal 2](https://stellar.expert/explorer/testnet/tx/afb7371d1d51866571270ec1ccdbc72f4cbf076dc9c694d799d5da5df8fd34b4) · [reveal 3](https://stellar.expert/explorer/testnet/tx/355bfe20b2baa5ec752cb2ecede8557acc4c43b0741f222de82c2242a58c63e2) · [settle](https://stellar.expert/explorer/testnet/tx/9607e23763cdd4b02a1ebc2bf56064e608900c07a9f5f612dac89dcbb41cab04)
+- Challenge #2 — accepted, no proof, timeout auto-payout:
+  [create](https://stellar.expert/explorer/testnet/tx/3af45f9e9101d134728ce1f4401e95680e8ef1ad7d57c47066b58458b54ef6c7) · [accept](https://stellar.expert/explorer/testnet/tx/10a9f7b95747787dbee48e1e04da87e77b77fec8e7e184632c29ca6c82413320) · [settle expired](https://stellar.expert/explorer/testnet/tx/7aca6e7673c6e85a67b3b64ef0c7aa99ed92eeb6212b59dd125de0c876e11c6d)
+- Challenge #3 — proof in, no objection, **default pass**, full refund:
+  [create](https://stellar.expert/explorer/testnet/tx/d60a0ec586437392b040361803eb96ce0f0e1c0f48fe3b6387489fcca4315d14) · [accept](https://stellar.expert/explorer/testnet/tx/33f21b073b13e02f74314cce72c736eb6af7e1c2a60e214a282b6f0b294b1eac) · [proof](https://stellar.expert/explorer/testnet/tx/af92ff25967aabd37a99972e2bd16c28ded0272d4a07fafd7458f79e83102e8c) · [settle default-pass](https://stellar.expert/explorer/testnet/tx/9ddc2f9dc7cbe5b67e10e7686b9b4b409313574d8a2e196921c2b0e338860bb1)
+- Challenge #4 — friend declined, full refund:
+  [create](https://stellar.expert/explorer/testnet/tx/948f0d75af054988dbc3e5f27c16dfe1afa3824e7b5afba6e417e2bf551fda4a) · [decline](https://stellar.expert/explorer/testnet/tx/9b7225f6828f19f661491a55bd38b1481c4ddb02a9fca9ec8aadc3086eadfec9)
 - **Real case, live now — challenge #5** (code `T29U`) on the current
   contract: the builder staked 100 testnet XLM + 10 XLM jury-fee deposit on "Submit Proof or Pay
   to Stellar Hacks before Dec 30 — or pay my friend";
@@ -75,7 +80,8 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
   12h to reveal (reveal opens as soon as all three jurors have
   committed, so a prompt jury still settles on Dec 29 for the video,
   ahead of the Dec 30 submission goal; undisputed, it settles right
-  after the objection window).
+  after the objection window):
+  [create](https://stellar.expert/explorer/testnet/tx/c4d8c30404bb9fc1a194c1410f24de0cfed2ec6b4acfb38c81172635f2611814).
   Testnet funds, real people, real deadline — see
   [`docs/real-case-kit.md`](docs/real-case-kit.md).
 - Every hash for the loops above:
@@ -282,7 +288,7 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
   them as-is. Bonds cannot be withdrawn yet (no unbond function) —
   testnet demo bonds only.
 - **Frontend state is contract-bound.** Demo state persists under
-  localStorage key `proof-or-pay-v3`; invite links are payload v3 and embed
+  localStorage key `proof-or-pay-v4`; invite links are payload v3 and embed
   the contract id. An invite minted for another contract (including any
   pre-v3 link) is refused with an expired/invalid-link message instead of
   importing a challenge id that means something else on this contract.
