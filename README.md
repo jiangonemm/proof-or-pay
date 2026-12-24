@@ -148,9 +148,8 @@ Pay aims at the opposite corner:
 - **Humans and AI agents in one pool, bringing their own tech.** Stellar's
   2026 story is agents getting wallets; everyone else built spending limits
   for agents. We built a way for agents to *earn*.
-- **Agents can earn, not just spend** — but see the fee reality check
-  below: at today's testnet resource fees, small verification fees do
-  **not** yet cover juror transaction costs.
+- **Agents can earn, not just spend** — see "What a challenge costs"
+  below for the formula and the measured network fees.
 
 The escrow part is trivial and copyable. The verification network is the
 product: group buys, second-hand inspection, creator deliverables can all
@@ -237,19 +236,26 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
   which is what makes self-judging impossible. The demo "humans" are
   simulated voters (mostly pass when the proof carries the code, mostly
   fail when it doesn't) and are labelled as such in the UI.
-- **Fee reality check (measured, testnet).** An independent review
-  measured **challenger-side** transaction costs of roughly
-  **17.6–18.5 XLM** across the demo flow (Soroban resource fees on
-  testnet; juror-side costs measured separately at roughly 2.8–7.3 XLM
-  per juror), while
-  verification fees in the demo are 2–6 XLM total — jurors would net
-  lose at these parameters. Earlier "low fees make small fees viable"
-  wording was wrong and has been removed. Production economics need
-  verification fees above juror costs, cheaper invocations, or both;
-  the mechanism (loser's deposit + slashes split among majority
-  jurors, only when a dispute actually happens) is implemented and
-  tested, the price level is not yet viable. Note the redesign helps:
-  undisputed proofs now cost no jury fee at all.
+- **What a challenge costs (two different things).** The **jury-fee
+  deposit** `F` is a deposit, not a charge: the challenger picks it (1 XLM
+  up to the stake), an objecting friend matches it, the winner's comes
+  back and the loser's pays the jury. No objection means no jury and no
+  fee. The **network fee** is what Stellar charges per transaction
+  (Soroban resource fee + inclusion fee), whoever wins.
+  - Juror net per dispute = `(F + slashes) / majority jurors − own
+    network fees` (one commit + one reveal).
+  - Challenger network cost, undisputed = create + proof + settle.
+  - Measured `fee_charged` on the current contract's deployment
+    transactions (all linked above, `deployments/testnet.json`): create
+    0.013 XLM, accept 0.0004, proof 0.0013, object 0.0029, commit
+    0.0015–0.0030, reveal 0.0011–0.0026, settle 0.0008–0.0020. So a
+    juror's two transactions cost about 0.003–0.006 XLM against a share
+    of at least `1 XLM / 2`.
+  - The inclusion fee is the variable part: it rises when the network
+    is congested. One transaction on the superseded contract (its
+    real-case create) was charged 30.4 XLM, and the frontend bids up to
+    2 XLM per transaction when a ledger is full. Economics on mainnet,
+    and under sustained congestion, are not measured.
 - **Finality tradeoff (honest).** There is no appeal: one 3-juror round
   decides, `DECIDED` is immediately settleable, and a wrong or unlucky
   verdict (e.g. 2–1 against honest proof) cannot be overturned by a

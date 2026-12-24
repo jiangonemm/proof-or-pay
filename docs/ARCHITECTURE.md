@@ -311,14 +311,15 @@ oversights we are unaware of:
    with alt accounts — that is precisely what the production design (one
    public pool of bonded strangers + agents, challenger/beneficiary
    excluded from draws) prevents. No organic pool exists yet.
-7. **Juror economics are not yet viable at demo parameters.** Measured
-   challenger-side testnet transaction costs ≈ 17.6–18.5 XLM across
-   the flow (juror-side ≈ 2.8–7.3 XLM per juror) vs 2–6 XLM total
-   verification fees in the demo: jurors net
-   lose today. The payout mechanism (loser's deposit + 5% slashes, split among
-   majority jurors) is implemented; viable pricing needs higher
-   deposits and/or cheaper invocations. Undisputed proofs — the normal
-   path — now cost no jury fee at all.
+7. **Juror economics are measured on testnet only.** Juror net per
+   dispute = `(loser's fee deposit + 5% slashes) / majority jurors −
+   own network fees`. Measured `fee_charged` on the current deployment:
+   commit 0.0015–0.0030 XLM, reveal 0.0011–0.0026 XLM, against a share
+   of at least 0.5 XLM at the 1 XLM minimum deposit. The inclusion fee
+   rises under congestion (one create on the superseded contract was
+   charged 30.4 XLM), and mainnet costs are not measured. Undisputed
+   proofs, the normal path, cost no jury fee at all. See README, "What
+   a challenge costs".
 8. **Parameter validation is capped, not complete.** Enforced: `fee` between
    1 XLM and both the stake and 10,000 XLM, duration ≤ 365 days, accept
    window ≤ 30 days, objection/vote windows 60s–7d, bond `≥ 1 XLM` per
