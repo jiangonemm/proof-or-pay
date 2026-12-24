@@ -166,7 +166,7 @@ cd frontend && npm install && npm run dev
 
 The UI ships in **English and 中文** (switch in the header; default follows
 the browser language, choice persists in localStorage). All copy lives in
-typed message catalogs — `frontend/src/i18n/en.ts` (source of truth, 541
+typed message catalogs — `frontend/src/i18n/en.ts` (source of truth, 542
 strings) and `frontend/src/i18n/zh.ts` — so adding a language is one new
 catalog file plus one registry line in `frontend/src/i18n/index.ts`
 (see Architecture §3).
