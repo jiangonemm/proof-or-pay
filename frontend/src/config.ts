@@ -8,10 +8,10 @@
  * transaction hashes are ever shown.
  */
 
-// TODO(deploy): paste the deployed testnet contract id here (starts with "C", 56 chars).
+// The deployed testnet contract id (starts with "C", 56 chars). Update after a redeploy.
 export const CONTRACT_ID = 'CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU';
 
-// TODO(deploy): paste the native XLM Stellar Asset Contract id for testnet here.
+// The native XLM Stellar Asset Contract id on testnet.
 export const NATIVE_TOKEN_ID = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
 
 export const NETWORK_PASSPHRASE = 'Test SDF Network ; September 2015';
