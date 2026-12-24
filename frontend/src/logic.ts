@@ -165,6 +165,12 @@ export function isInsufficientFeeError(e: unknown): boolean {
  * bid costs nothing extra in normal times. The 100-stroop bid used before was
  * refused whenever testnet surged (observed minimum then: ~780,000 stroops).
  */
+/** The contract refused the call because one of the challenge's deadlines has
+ *  passed (Error::DeadlinePassed = 8). The SDK reports it as "Error(Contract, #8)". */
+export function isDeadlinePassedError(e: unknown): boolean {
+  return /DeadlinePassed|\(Contract, #8\)/.test(String(e));
+}
+
 export const INCLUSION_FEE_BIDS = [1_000_000, 5_000_000, 20_000_000] as const;
 
 export function inclusionFeeBid(feeAttempt: number): string {

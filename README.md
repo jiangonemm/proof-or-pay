@@ -50,7 +50,7 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
    loops, loser-pays-jury both ways, pool isolation, vote-deadline
    settlement, copied-commit rejection, party exclusion, parameter caps,
    and final immediately-settleable verdicts) and
-   `cd frontend && npm test` (12 logic tests + i18n parity, 13 in total: cross-device verdict display,
+   `cd frontend && npm test` (13 logic tests + i18n parity, 14 in total: cross-device verdict display,
    invite secret export guard, invite sanitization, contract-bound v3 invites,
    concurrent-create idempotency, vote-pick persistence, refresh recovery).
 
@@ -156,6 +156,9 @@ product: group buys, second-hand inspection, creator deliverables can all
 plug into the same jury pool later.
 
 ## How to run
+
+Needs Node.js 22.18 or newer (24 works): `npm test` loads the TypeScript
+sources directly, which older Node versions cannot do.
 
 Frontend (judge demo — generates testnet demo accounts in your browser,
 Friendbot-funds them, registers a jury pool, no wallet needed):

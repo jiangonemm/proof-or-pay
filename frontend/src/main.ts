@@ -1,7 +1,7 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
 import {
-  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed,
+  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed, isDeadlinePassedError,
 } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
@@ -380,7 +380,7 @@ function humanizeError(e: unknown, action: string): string {
   if (raw.includes('insufficient') || raw.includes('balance') || raw.includes('underfunded')) {
     return t('err.insufficient', { action });
   }
-  if (raw.includes('deadline') || raw.includes('expired') || raw.includes('too late')) {
+  if (isDeadlinePassedError(e) || raw.includes('deadline') || raw.includes('expired') || raw.includes('too late')) {
     return t('err.deadline', { action });
   }
   if (raw.includes('fee') && (raw.includes('low') || raw.includes('minimum') || raw.includes('small'))) {
