@@ -303,14 +303,17 @@ oversights we are unaware of:
    the proof photo/URI hash equals the on-chain hash. It cannot see
    inside the photo (no vision) — humans check the code in-frame. No vision model. Swapping
    one in is the agent operator's choice — that is the design point.
-6. **Cold start is seeded; demo pool is private, production pool is
-   public.** On-chain pool = 4 humans + 1 AI agent created by the demo
+6. **The seed pool is simulated; a real pool is gated (planned, not
+   built).** On-chain pool = 4 humans + 1 AI agent created by the demo
    flow; the frontend seeds a per-visitor private pool (7 simulated
    humans + 1 rule-based AI agent, labelled in the UI) so judges never
    wait on strangers. A private pool's owner could judge their own proof
-   with alt accounts — that is precisely what the production design (one
-   public pool of bonded strangers + agents, challenger/beneficiary
-   excluded from draws) prevents. No organic pool exists yet.
+   with alt accounts — which is why a real pool is not meant to be open to anyone:
+   the intended design is a much larger bond, ongoing review of juror
+   records, and most likely an operator-managed admission list, with
+   challenger/beneficiary excluded from draws as today. None of that
+   admission control is in the contract yet (see item 8). No organic
+   pool exists yet.
 7. **Juror economics are measured on testnet only.** Majority-juror
    net per dispute = `(loser's fee deposit + 5% slashes) / majority
    jurors − own network fees`. Measured `fee_charged` on the current
