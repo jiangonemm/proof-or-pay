@@ -1,7 +1,7 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
 import {
-  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed, isDeadlinePassedError,
+  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed, isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofPhotoTooSmall,
 } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
@@ -253,6 +253,7 @@ let showAllAccounts = false;
 let showCreateMore = false;
 let showCastMore = false;
 let replayOpen = false;
+let showPoolMore = false;
 const balanceCache = new Map<string, { amount: number | null; at: number }>();
 let balanceRefreshTimer: number | undefined;
 /** Drop cached wallet balances so the chip re-reads Horizon after money
@@ -1413,6 +1414,8 @@ async function importInvite(): Promise<boolean> {
   }
 }
 
+class PhotoTooSmallError extends Error {}
+
 /** Downscale an uploaded photo so it fits localStorage + the invite link. */
 async function fileToProofPhoto(file: File): Promise<string> {
   const url = URL.createObjectURL(file);
@@ -1423,6 +1426,7 @@ async function fileToProofPhoto(file: File): Promise<string> {
       i.onerror = reject;
       i.src = url;
     });
+    if (proofPhotoTooSmall(img.width, img.height)) throw new PhotoTooSmallError();
     const scale = Math.min(1, 480 / Math.max(img.width, img.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.width * scale));
@@ -2537,13 +2541,17 @@ function poolHtml(): string {
         <div class="avatar">${seed?.avatar ?? '🧑'}</div>
         <div class="name">${esc(j.label)}</div>
         <span class="kind ${j.kind === 1 ? 'ai' : 'human'}">${j.kind === 1 ? t('role.ai') : t('role.human')}</span>
-        <p class="small" style="margin:10px 0;line-height:1.45">${esc(blurbFor(j.label))}</p>
-        <div class="mono small">${t('pool.bondRep', { bond: j.stakeXlm, rep: j.reputation })}</div>
-        <div class="small muted">${j.publicKey ? `<a href="${explorerAccountUrl(j.publicKey)}" target="_blank" rel="noopener">${shortAddr(j.publicKey)} ↗</a> · ${j.registered ? t('pool.inPool') : t('pool.notRegistered')}` : t('pool.joinsOnStart')}</div>
+        <p class="small blurb" style="margin:10px 0;line-height:1.45">${esc(blurbFor(j.label))}</p>
+        <div class="mono small">${t('pool.bondRep', { bond: j.stakeXlm, rep: j.reputation }).split(' · ')
+          .map((part) => `<span class="part">${part}</span>`).join('<span class="sep"> · </span>')}</div>
+        <div class="small muted">${j.publicKey ? `<a href="${explorerAccountUrl(j.publicKey)}" target="_blank" rel="noopener">${shortAddr(j.publicKey)} ↗</a><span class="sep"> · </span><span class="state">${j.registered ? t('pool.inPool') : t('pool.notRegistered')}</span>` : t('pool.joinsOnStart')}</div>
       </div>`;
     }).join('');
   return `<h2 class="section-title" id="pool">${t('pool.title')}</h2>
-    <p class="section-sub">${t('pool.sub')}</p>
+    <p class="section-sub only-wide">${t('pool.sub')}</p>
+    <p class="section-sub only-phone">${t('pool.subShort')}
+      <button class="linkish" data-action="toggle-pool-more" aria-expanded="${showPoolMore}">${showPoolMore ? t('common.showLess') : t('common.details')}</button></p>
+    ${showPoolMore ? `<p class="section-sub small only-phone">${t('pool.sub')}</p>` : ''}
     <div class="pool-grid">${cards}</div>
     ${allJurors.length > 4 ? `<button class="more-btn" data-action="toggle-pool">${showAllPool ? t('common.showLess') : t('pool.showAll', { n: allJurors.length })}</button>` : ''}`;
 }
@@ -2691,6 +2699,7 @@ document.addEventListener('click', (ev) => {
         else { await startDemo(); document.getElementById('create')?.scrollIntoView({ behavior: 'smooth' }); }
         break;
       case 'toggle-pool': showAllPool = !showAllPool; render(); break;
+      case 'toggle-pool-more': showPoolMore = !showPoolMore; render(); break;
       case 'toggle-board': showAllBoard = !showAllBoard; render(); break;
       case 'toggle-tx': showAllTx = !showAllTx; render(); break;
       case 'toggle-accounts': showAllAccounts = !showAllAccounts; render(); break;
@@ -2842,7 +2851,10 @@ document.addEventListener('change', (ev) => {
       pendingPhoto = dataUrl; pendingPhotoFor = forId;
       render();
       toast(t('proof.photoReadyToast'));
-    }).catch(() => toast(t('proof.photoReadError'), true));
+    }).catch((e) => {
+      el.value = ''; // let the same file be picked again after a refusal
+      toast(e instanceof PhotoTooSmallError ? t('proof.photoTooSmall', { min: MIN_PROOF_PHOTO_PX }) : t('proof.photoReadError'), true);
+    });
   }
 });
 

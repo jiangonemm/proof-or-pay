@@ -419,7 +419,9 @@ export const en = {
 
   // --- jury pool section ---
   'pool.title': '⚖️ The jury pool',
-  'pool.sub': 'Demo pool (private per visitor, so judges never wait on strangers): <b>8 jurors</b> — 7 simulated humans bonding <b>20 XLM</b> each and 1 rule-based AI agent bonding <b>50 XLM</b>. Production is one <b>public pool</b> of bonded strangers + AI agents; a pool you control could judge your own proof, and the public pool is what prevents that — different bonds, same blind commit–reveal vote. Jurors only sit when the friend objects, and the <b>loser’s fee deposit</b> is split only among majority jurors. Reputation starts at 0: <b>+1</b> for siding with the majority, <b>−2</b> against it. Each challenge draws 3 of the 8 at random on-chain; 2 of 3 decides. SENTINEL-7 has no eyes — it checks that the proof code appears in the caption and that the proof photo hashes to the anchored hash.',
+  'pool.subShort': 'Each case draws <b>3</b> of <b>8</b> bonded jurors (humans + AI) at random for a blind vote.',
+  'proof.photoTooSmall': 'That image is too small (shorter side under {min}px) to show anything. Pick a clear photo.',
+  'pool.sub': 'Demo pool (private per visitor, so judges never wait on strangers): <b>8 jurors</b> — 7 simulated humans bonding <b>20 XLM</b> each and 1 rule-based AI agent bonding <b>50 XLM</b>. Production is one <b>public pool</b> of bonded strangers + AI agents; a pool you control could judge your own proof, and the public pool is what prevents that — different bonds, same blind commit–reveal vote. Jurors only sit when the friend objects, and the <b>loser’s fee deposit</b> is split only among majority jurors. Reputation starts at 0: <b>+1</b> for siding with the majority, <b>−2</b> against it. Each challenge draws 3 of the 8 at random on-chain; the majority of revealed votes decides (a tie fails). SENTINEL-7 has no eyes — it checks that the proof code appears in the caption and that the proof photo hashes to the anchored hash.',
   'pool.bondRep': 'bond <b>{bond} XLM</b> · rep <b>{rep}</b>',
   'pool.inPool': '✓ in pool',
   'pool.notRegistered': 'not registered yet',
@@ -466,7 +468,7 @@ export const en = {
   'how.3.title': 'Prove it 📸',
   'how.3.body': 'Show the contract’s fresh code in a proof photo. The photo’s sha256 hash is anchored on-chain so it can’t be swapped; your friend and any jurors see the real photo next to its hash.',
   'how.4.title': 'Objection? 🙋',
-  'how.4.body': 'Proof passes by default. Only if your friend objects in the window does a jury convene: 3 bonded jurors (humans + AI agents) drawn at random, blind commit–reveal voting, 2 of 3 decides — and that verdict is final. The loser’s fee deposit pays the jury; the winner’s refunds.',
+  'how.4.body': 'Proof passes by default. Only if your friend objects in the window does a jury convene: 3 bonded jurors (humans + AI agents) drawn at random, blind commit–reveal voting, the majority of revealed votes decides (a tie fails) — and that verdict is final. The loser’s fee deposit pays the jury; the winner’s refunds.',
   'how.5.title': 'Settle 🏁',
   'how.5.body': 'No objection → everything back, no jury fee. Jury pass → stake back, objector pays. Jury fail or no proof → your friend gets the stake. The 3-juror verdict is final — then anyone can settle right away.',
 

@@ -50,7 +50,7 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
    loops, loser-pays-jury both ways, pool isolation, vote-deadline
    settlement, copied-commit rejection, party exclusion, parameter caps,
    and final immediately-settleable verdicts) and
-   `cd frontend && npm test` (13 logic tests + i18n parity, 14 in total: cross-device verdict display,
+   `cd frontend && npm test` (14 logic tests + i18n parity, 15 in total: cross-device verdict display,
    invite secret export guard, invite sanitization, contract-bound v3 invites,
    concurrent-create idempotency, vote-pick persistence, refresh recovery).
 
@@ -169,7 +169,7 @@ cd frontend && npm install && npm run dev
 
 The UI ships in **English and 中文** (switch in the header; default follows
 the browser language, choice persists in localStorage). All copy lives in
-typed message catalogs — `frontend/src/i18n/en.ts` (source of truth, 542
+typed message catalogs — `frontend/src/i18n/en.ts` (source of truth, 544
 strings) and `frontend/src/i18n/zh.ts` — so adding a language is one new
 catalog file plus one registry line in `frontend/src/i18n/index.ts`
 (see Architecture §3).

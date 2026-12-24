@@ -460,6 +460,16 @@ html[lang^="zh"] .hero h1{line-height:1.2}
   .preset-row::-webkit-scrollbar{display:none}
   .preset-row.at-end:not(.scrolled){-webkit-mask-image:none;mask-image:none}
   .preset{flex:0 0 auto;max-width:calc(100vw - 86px);scroll-snap-align:start;line-height:1.3;text-wrap:balance}
+  /* jury pool: two compact cards per row; the one-line bios are on desktop only */
+  .pool-grid{grid-template-columns:1fr 1fr;gap:10px}
+  .pool-grid .juror{padding:12px 8px;min-width:0}
+  .pool-grid .juror .blurb{display:none}
+  .pool-grid .juror .mono{margin-top:8px}
+  .pool-grid .juror .part{display:block;white-space:nowrap}
+  /* address and pool status on a line each, so neither breaks mid-word */
+  .pool-grid .juror a{display:block}
+  .pool-grid .juror .sep{display:none}
+  .pool-grid .juror .state{display:block;white-space:nowrap}
   /* the 30-second replay starts folded: title, one line and a play button */
   .replay:not(.open) .replay-body{display:none}
   .replay.open .replay-open-btn{display:none}

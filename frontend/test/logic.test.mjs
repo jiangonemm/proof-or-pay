@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
   INCLUSION_FEE_BIDS, inclusionFeeBid, inviteMatchesContract, isBadSequenceError, isInsufficientFeeError, pendingCreateRecoveryState,
-  isDeadlinePassedError, proofDeadlineMissed,
+  isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofDeadlineMissed, proofPhotoTooSmall,
   sanitizeInvite, setVoteSelection, settlementKind,
 } from '../src/logic.ts';
 
@@ -171,4 +171,13 @@ test('deadline error: the contract\'s DeadlinePassed (#8) is recognised, so the 
   assert.equal(isDeadlinePassedError('HostError: Error(Contract, #18)'), false);
   assert.equal(isDeadlinePassedError('HostError: Error(Contract, #80)'), false);
   assert.equal(isDeadlinePassedError('tx_insufficient_fee'), false);
+});
+
+test('proof photo: an image too small to show anything is refused before it is anchored', () => {
+  assert.equal(proofPhotoTooSmall(1, 1), true);
+  assert.equal(proofPhotoTooSmall(4000, 60), true); // a sliver
+  assert.equal(proofPhotoTooSmall(MIN_PROOF_PHOTO_PX, MIN_PROOF_PHOTO_PX), false);
+  assert.equal(proofPhotoTooSmall(640, 480), false); // the demo proof card
+  assert.equal(proofPhotoTooSmall(3024, 4032), false); // a phone photo
+  assert.equal(proofPhotoTooSmall(NaN, 480), true);
 });

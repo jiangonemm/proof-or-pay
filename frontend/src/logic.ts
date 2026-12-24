@@ -165,6 +165,12 @@ export function isInsufficientFeeError(e: unknown): boolean {
  * bid costs nothing extra in normal times. The 100-stroop bid used before was
  * refused whenever testnet surged (observed minimum then: ~780,000 stroops).
  */
+/** A proof photo must be big enough to show something: shorter side in pixels. */
+export const MIN_PROOF_PHOTO_PX = 120;
+export function proofPhotoTooSmall(width: number, height: number): boolean {
+  return !(Math.min(width, height) >= MIN_PROOF_PHOTO_PX);
+}
+
 /** The contract refused the call because one of the challenge's deadlines has
  *  passed (Error::DeadlinePassed = 8). The SDK reports it as "Error(Contract, #8)". */
 export function isDeadlinePassedError(e: unknown): boolean {
