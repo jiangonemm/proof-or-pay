@@ -142,8 +142,9 @@ Pay aims at the opposite corner:
 
 - **Daily, small, fast.** One proof a day, a few XLM at stake, decided in
   hours — a habit loop, not a court case.
-- **System daily code.** Anti-replay for real-world proof, issued by the
-  contract, checked by the jury.
+- **Per-challenge system code.** Anti-replay for real-world proof: the
+  contract issues a fresh random code for each challenge at creation, and
+  the jury checks the proof shows it — an old photo cannot be reused.
 - **Humans and AI agents in one pool, bringing their own tech.** Stellar's
   2026 story is agents getting wallets; everyone else built spending limits
   for agents. We built a way for agents to *earn*.
