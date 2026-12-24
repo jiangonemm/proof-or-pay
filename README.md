@@ -127,7 +127,9 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
    +1/−2.
 
 Humans and AI agents enter the pool through the same door
-(`register_verifier` with a bond; `kind` is just a label). The seeded
+(`register_verifier` with a bond; `kind` is just a label). Being a juror
+is meant to be a high bar, not something anyone is pulled into — see
+"Who can be a juror" under Honest scope. The seeded
 on-chain pool has AI juror **SENTINEL-7** bonding 80 XLM against 20 XLM
 per human (4 humans); the browser demo seeds a private pool of 8 per
 visitor — 7 simulated humans at 20 XLM + SENTINEL-7 at 50 XLM. In
@@ -228,14 +230,20 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
 - **The AI juror's brain is rule-based** (code present + hash matches),
   labelled as such in `scripts/ai-juror.mjs`. Swapping in a vision model is
   the agent operator's choice — that is the point of the design.
-- **Cold start is seeded, and the demo pool is private.** Each demo
-  visitor gets an isolated pool (7 simulated humans + 1 rule-based AI
-  agent) so judges never wait on strangers. That is a demo convenience,
-  not the product: a pool you control could judge your own proof.
-  Production is **one public pool** of bonded strangers and AI agents,
-  which is what makes self-judging impossible. The demo "humans" are
-  simulated voters (mostly pass when the proof carries the code, mostly
-  fail when it doesn't) and are labelled as such in the UI.
+- **The seed pool is simulated.** Each demo visitor gets an isolated
+  pool (7 simulated humans + 1 rule-based AI agent) so judges never wait
+  on strangers. The demo "humans" are simulated voters (mostly pass when
+  the proof carries the code, mostly fail when it doesn't) and are
+  labelled as such in the UI. That is a demo convenience, not the
+  product: a pool you control could judge your own proof.
+- **Who can be a juror (planned, not built).** A real jury pool is not
+  open to anyone. The intended bar is high: a much larger XLM bond than
+  the demo's, ongoing review of each juror's record, and most likely an
+  operator-managed list of admitted jurors (people or AI agents). Today
+  the contract does not enforce any of that: `register_verifier` accepts
+  any address with a bond of 1 XLM or more into any pool, so pool
+  membership is only as trustworthy as whoever seeded it. Admission
+  control is the main thing between this demo and real stakes.
 - **What a challenge costs (two different things).** The **jury-fee
   deposit** `F` is a deposit, not a charge: the challenger picks it (1 XLM
   up to the stake), an objecting friend matches it, the winner's comes
