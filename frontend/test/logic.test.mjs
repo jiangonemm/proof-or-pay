@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
   INCLUSION_FEE_BIDS, inclusionFeeBid, inviteMatchesContract, isBadSequenceError, isInsufficientFeeError, pendingCreateRecoveryState,
-  isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofDeadlineMissed, proofPhotoTooSmall,
+  isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofDeadlineMissed, proofPhotoTooSmall, revealIsOpen,
   sanitizeInvite, setVoteSelection, settlementKind,
 } from '../src/logic.ts';
 
@@ -180,4 +180,14 @@ test('proof photo: an image too small to show anything is refused before it is a
   assert.equal(proofPhotoTooSmall(640, 480), false); // the demo proof card
   assert.equal(proofPhotoTooSmall(3024, 4032), false); // a phone photo
   assert.equal(proofPhotoTooSmall(NaN, 480), true);
+});
+
+test('split deadlines: reveal opens only when all commit or the commit deadline passes', () => {
+  const deadline = 1_800_000_000_000;
+  assert.equal(revealIsOpen(1, 3, deadline - 1_000, deadline), false);
+  assert.equal(revealIsOpen(2, 3, deadline, deadline), false);
+  assert.equal(revealIsOpen(3, 3, deadline - 1_000, deadline), true);
+  assert.equal(revealIsOpen(1, 3, deadline + 1, deadline), true);
+  assert.equal(revealIsOpen(1, 3, deadline + 1, null), false);
+  assert.equal(revealIsOpen(0, 0, deadline + 1, deadline), true);
 });

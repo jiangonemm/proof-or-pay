@@ -465,6 +465,9 @@
                   "u64": "3600"
                 },
                 {
+                  "u64": "3600"
+                },
+                {
                   "u64": "60"
                 }
               ]
@@ -521,6 +524,9 @@
                 },
                 {
                   "i128": "20000000"
+                },
+                {
+                  "u64": "3600"
                 },
                 {
                   "u64": "3600"
@@ -808,6 +814,22 @@
                   },
                   {
                     "key": {
+                      "symbol": "commit_deadline"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "commit_window_secs"
+                    },
+                    "val": {
+                      "u64": "3600"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "deadline"
                     },
                     "val": {
@@ -920,6 +942,22 @@
                   },
                   {
                     "key": {
+                      "symbol": "reveal_deadline"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "reveal_window_secs"
+                    },
+                    "val": {
+                      "u64": "3600"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "stake"
                     },
                     "val": {
@@ -932,22 +970,6 @@
                     },
                     "val": {
                       "u32": 0
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "vote_deadline"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "vote_window_secs"
-                    },
-                    "val": {
-                      "u64": "3600"
                     }
                   }
                 ]
@@ -1008,6 +1030,22 @@
                     },
                     "val": {
                       "string": "7D7F"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "commit_deadline"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "commit_window_secs"
+                    },
+                    "val": {
+                      "u64": "3600"
                     }
                   },
                   {
@@ -1124,6 +1162,22 @@
                   },
                   {
                     "key": {
+                      "symbol": "reveal_deadline"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "reveal_window_secs"
+                    },
+                    "val": {
+                      "u64": "3600"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "stake"
                     },
                     "val": {
@@ -1136,22 +1190,6 @@
                     },
                     "val": {
                       "u32": 0
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "vote_deadline"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "vote_window_secs"
-                    },
-                    "val": {
-                      "u64": "3600"
                     }
                   }
                 ]

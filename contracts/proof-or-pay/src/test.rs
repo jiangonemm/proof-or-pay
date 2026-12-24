@@ -6,7 +6,8 @@ use soroban_sdk::{token, Address, Bytes, BytesN, Env, String};
 
 const XLM: i128 = 10_000_000;
 const POOL: u64 = 42;
-const VOTE_WINDOW: u64 = 3600;
+const COMMIT_WINDOW: u64 = 3600;
+const REVEAL_WINDOW: u64 = 3600;
 
 struct Setup {
     env: Env,
@@ -74,10 +75,10 @@ fn commit_hash(env: &Env, juror: &Address, challenge_id: u64, vote: bool, salt: 
 }
 
 fn create_and_prove(s: &Setup, duration: u64) -> u64 {
-    create_and_prove_in_pool(s, POOL, duration, VOTE_WINDOW)
+    create_and_prove_in_pool(s, POOL, duration, COMMIT_WINDOW)
 }
 
-fn create_and_prove_in_pool(s: &Setup, pool_id: u64, duration: u64, vote_window: u64) -> u64 {
+fn create_and_prove_in_pool(s: &Setup, pool_id: u64, duration: u64, commit_window: u64) -> u64 {
     let id = s.client.create_challenge(
         &s.challenger,
         &s.beneficiary,
@@ -86,13 +87,15 @@ fn create_and_prove_in_pool(s: &Setup, pool_id: u64, duration: u64, vote_window:
         &(20 * XLM),
         &(2 * XLM),
         &duration,
-        &vote_window,
+        &commit_window,
+        &commit_window,
         &3600,
         &600,
     );
     let ch = s.client.get_challenge(&id);
     assert_eq!(ch.pool_id, pool_id);
-    assert_eq!(ch.vote_window_secs, vote_window);
+    assert_eq!(ch.commit_window_secs, commit_window);
+    assert_eq!(ch.reveal_window_secs, commit_window);
     assert_eq!(ch.status, STATUS_PENDING_ACCEPTANCE);
     s.client.accept_challenge(&s.beneficiary, &id);
     s.client.submit_proof(
@@ -123,12 +126,6 @@ fn vote_all(s: &Setup, id: u64, votes: &[bool]) {
     }
 }
 
-fn commit_and_reveal(s: &Setup, id: u64, juror: &Address, vote: bool, salt: &[u8]) {
-    s.client
-        .commit_vote(juror, &id, &commit_hash(&s.env, juror, id, vote, salt));
-    s.client
-        .reveal_vote(juror, &id, &vote, &Bytes::from_slice(&s.env, salt));
-}
 
 #[test]
 fn full_loop_pass_returns_stake_and_pays_jury() {
@@ -186,7 +183,8 @@ fn no_proof_by_deadline_auto_pays() {
         &(20 * XLM),
         &(2 * XLM),
         &3600,
-        &VOTE_WINDOW,
+        &COMMIT_WINDOW,
+        &REVEAL_WINDOW,
         &3600,
         &600,
     );
@@ -214,7 +212,8 @@ fn wrong_code_rejected() {
         &(20 * XLM),
         &(2 * XLM),
         &3600,
-        &VOTE_WINDOW,
+        &COMMIT_WINDOW,
+        &REVEAL_WINDOW,
         &3600,
         &600,
     );
@@ -242,8 +241,10 @@ fn bad_reveal_rejected_and_non_juror_blocked() {
     let id = create_and_prove(&s, 3600);
     let jury = s.client.object_to_proof(&s.beneficiary, &id);
     let juror = jury.get(0).unwrap();
-    s.client
-        .commit_vote(&juror, &id, &commit_hash(&s.env, &juror, id, true, &[9u8; 8]));
+    for j in jury.iter() {
+        s.client
+            .commit_vote(&j, &id, &commit_hash(&s.env, &j, id, true, &[9u8; 8]));
+    }
     // Revealing the opposite vote fails the hash check.
     assert!(s
         .client
@@ -314,7 +315,7 @@ fn pool_isolation() {
     assert!(s.client.try_get_verifier(&POOL, &pool_b[0]).is_err());
 
     // Pool C is below MIN_POOL even though other pools are full.
-    let id_c = create_and_prove_in_pool(&s, POOL_C, 3600, VOTE_WINDOW);
+    let id_c = create_and_prove_in_pool(&s, POOL_C, 3600, COMMIT_WINDOW);
     assert!(s.client.try_object_to_proof(&s.beneficiary, &id_c).is_err());
 
     // Pool A challenge draws only pool A members.
@@ -326,7 +327,7 @@ fn pool_isolation() {
     }
 
     // Pool B challenge draws only pool B members.
-    let id_b = create_and_prove_in_pool(&s, POOL_B, 3600, VOTE_WINDOW);
+    let id_b = create_and_prove_in_pool(&s, POOL_B, 3600, COMMIT_WINDOW);
     let jury_b = s.client.object_to_proof(&s.beneficiary, &id_b);
     for juror in jury_b.iter() {
         assert!(pool_b.contains(&juror));
@@ -346,17 +347,30 @@ fn non_reveal_deadline_settles() {
         jury.get(2).unwrap(),
     );
     // Only j0 reveals (pass); j1 commits but never reveals; j2 silent.
-    commit_and_reveal(&s, id, &j0, true, &[1u8; 8]);
+    // Commit and reveal windows are 100s each.
+    s.client
+        .commit_vote(&j0, &id, &commit_hash(&s.env, &j0, id, true, &[1u8; 8]));
     s.client
         .commit_vote(&j1, &id, &commit_hash(&s.env, &j1, id, false, &[2u8; 8]));
-
-    // Too early to settle, and after the deadline voting is closed.
+    // Blindness gate: j0 cannot reveal while j2 has not committed and
+    // the commit deadline has not passed.
+    assert!(s
+        .client
+        .try_reveal_vote(&j0, &id, &true, &Bytes::from_slice(&s.env, &[1u8; 8]))
+        .is_err());
     assert!(s.client.try_settle(&id).is_err());
+    // Commit deadline passes: commits close, reveal opens.
     s.env.ledger().with_mut(|l| l.timestamp += 101);
     assert!(s
         .client
         .try_commit_vote(&j2, &id, &commit_hash(&s.env, &j2, id, true, &[3u8; 8]))
         .is_err());
+    s.client
+        .reveal_vote(&j0, &id, &true, &Bytes::from_slice(&s.env, &[1u8; 8]));
+    // Reveal window still open: settle is too early.
+    assert!(s.client.try_settle(&id).is_err());
+    // Reveal deadline passes: reveals close, partial reveal settles.
+    s.env.ledger().with_mut(|l| l.timestamp += 100);
     assert!(s
         .client
         .try_reveal_vote(&j1, &id, &false, &Bytes::from_slice(&s.env, &[2u8; 8]))
@@ -387,10 +401,20 @@ fn deadline_tie_fails() {
     let ben_before = s.token.balance(&s.beneficiary);
     let id = create_and_prove_in_pool(&s, POOL, 3600, 100);
     let jury = s.client.object_to_proof(&s.beneficiary, &id);
-    commit_and_reveal(&s, id, &jury.get(0).unwrap(), true, &[1u8; 8]);
-    commit_and_reveal(&s, id, &jury.get(1).unwrap(), false, &[2u8; 8]);
-    // Third juror never votes; 1-1 tie after the deadline = fail.
+    let (j0, j1) = (jury.get(0).unwrap(), jury.get(1).unwrap());
+    s.client
+        .commit_vote(&j0, &id, &commit_hash(&s.env, &j0, id, true, &[1u8; 8]));
+    s.client
+        .commit_vote(&j1, &id, &commit_hash(&s.env, &j1, id, false, &[2u8; 8]));
+    // Third juror never votes. Reveal opens after the commit
+    // deadline; 1-1 tie after the reveal deadline = fail.
     s.env.ledger().with_mut(|l| l.timestamp += 101);
+    s.client
+        .reveal_vote(&j0, &id, &true, &Bytes::from_slice(&s.env, &[1u8; 8]));
+    s.client
+        .reveal_vote(&j1, &id, &false, &Bytes::from_slice(&s.env, &[2u8; 8]));
+    assert!(s.client.try_settle(&id).is_err());
+    s.env.ledger().with_mut(|l| l.timestamp += 100);
     assert_eq!(s.client.settle(&id), OUTCOME_FAIL);
     assert_eq!(s.token.balance(&s.beneficiary), ben_before + 20 * XLM);
 }
@@ -402,8 +426,10 @@ fn no_votes_refunds_challenger() {
     let ben_before = s.token.balance(&s.beneficiary);
     let id = create_and_prove_in_pool(&s, POOL, 3600, 100);
     let jury = s.client.object_to_proof(&s.beneficiary, &id);
-    assert!(s.client.try_settle(&id).is_err()); // vote window still open
+    assert!(s.client.try_settle(&id).is_err()); // commit window open
     s.env.ledger().with_mut(|l| l.timestamp += 101);
+    assert!(s.client.try_settle(&id).is_err()); // reveal window open
+    s.env.ledger().with_mut(|l| l.timestamp += 100);
 
     // Nobody revealed: stake + fee refunded, whole jury slashed to the
     // challenger (3 x 2.5 XLM). Outcome PASS is refund semantics.
@@ -466,6 +492,9 @@ fn copied_commit_hash_rejected() {
     let hash = commit_hash(&s.env, &a, id, true, &[9u8; 8]);
     s.client.commit_vote(&a, &id, &hash);
     s.client.commit_vote(&b, &id, &hash);
+    let c = jury.get(2).unwrap();
+    s.client
+        .commit_vote(&c, &id, &commit_hash(&s.env, &c, id, true, &[3u8; 8]));
     // A can reveal; B cannot, even with A's vote and salt, because the
     // hash is bound to the revealing juror's address.
     s.client
@@ -509,7 +538,8 @@ fn invalid_parameters_rejected() {
             &(20 * XLM),
             &(XLM - 1),
             &3600,
-            &VOTE_WINDOW,
+            &COMMIT_WINDOW,
+            &REVEAL_WINDOW,
             &3600,
             &600,
         )
@@ -525,12 +555,13 @@ fn invalid_parameters_rejected() {
             &(20 * XLM),
             &(2 * XLM),
             &3600,
-            &VOTE_WINDOW,
+            &COMMIT_WINDOW,
+            &REVEAL_WINDOW,
             &3600,
             &600,
         )
         .is_err());
-    // Zero vote window.
+    // Zero commit window.
     assert!(s
         .client
         .try_create_challenge(
@@ -542,10 +573,30 @@ fn invalid_parameters_rejected() {
             &(2 * XLM),
             &3600,
             &0,
+            &REVEAL_WINDOW,
             &3600,
             &600,
         )
         .is_err());
+    // Reveal window out of bounds (below 60s / over 7 days).
+    for bad_reveal in [MIN_REVEAL_WINDOW_SECS - 1, MAX_REVEAL_WINDOW_SECS + 1] {
+        assert!(s
+            .client
+            .try_create_challenge(
+                &s.challenger,
+                &s.beneficiary,
+                &POOL,
+                &goal,
+                &(20 * XLM),
+                &(2 * XLM),
+                &3600,
+                &COMMIT_WINDOW,
+                &bad_reveal,
+                &3600,
+                &600,
+            )
+            .is_err());
+    }
     // Bond below the 1 XLM minimum.
     let poor = Address::generate(&s.env);
     s.token_admin.mint(&poor, &(100 * XLM));
@@ -574,7 +625,8 @@ fn create_only(s: &Setup) -> u64 {
         &(20 * XLM),
         &(2 * XLM),
         &3600,
-        &VOTE_WINDOW,
+        &COMMIT_WINDOW,
+        &REVEAL_WINDOW,
         &3600,
         &600,
     )
@@ -664,7 +716,7 @@ fn try_create_params(
     stake: i128,
     fee: i128,
     duration_secs: u64,
-    vote_window_secs: u64,
+    commit_window_secs: u64,
     accept_window_secs: u64,
     objection_window_secs: u64,
 ) -> bool {
@@ -677,7 +729,8 @@ fn try_create_params(
             &stake,
             &fee,
             &duration_secs,
-            &vote_window_secs,
+            &commit_window_secs,
+            &commit_window_secs,
             &accept_window_secs,
             &objection_window_secs,
         )
@@ -689,9 +742,9 @@ fn fee_above_stake_rejected() {
     // The objector's matching deposit must never exceed the stake at
     // risk, so a challenger cannot price the friend out of objecting.
     let s = setup(5);
-    assert!(!try_create_params(&s, 20 * XLM, 21 * XLM, 3600, VOTE_WINDOW, 3600, 600));
+    assert!(!try_create_params(&s, 20 * XLM, 21 * XLM, 3600, COMMIT_WINDOW, 3600, 600));
     // Fee exactly equal to the stake is allowed.
-    assert!(try_create_params(&s, 20 * XLM, 20 * XLM, 3600, VOTE_WINDOW, 3600, 600));
+    assert!(try_create_params(&s, 20 * XLM, 20 * XLM, 3600, COMMIT_WINDOW, 3600, 600));
 }
 
 #[test]
@@ -705,12 +758,12 @@ fn fee_above_absolute_cap_rejected() {
         MAX_FEE + XLM,
         MAX_FEE + 1,
         3600,
-        VOTE_WINDOW,
+        COMMIT_WINDOW,
         3600,
         600
     ));
     // Exactly at the cap (with stake to match) is allowed.
-    assert!(try_create_params(&s, MAX_FEE, MAX_FEE, 3600, VOTE_WINDOW, 3600, 600));
+    assert!(try_create_params(&s, MAX_FEE, MAX_FEE, 3600, COMMIT_WINDOW, 3600, 600));
 }
 
 #[test]
@@ -722,7 +775,7 @@ fn objection_window_out_of_bounds_rejected() {
         20 * XLM,
         2 * XLM,
         3600,
-        VOTE_WINDOW,
+        COMMIT_WINDOW,
         3600,
         MIN_OBJECTION_WINDOW_SECS - 1
     ));
@@ -732,7 +785,7 @@ fn objection_window_out_of_bounds_rejected() {
         20 * XLM,
         2 * XLM,
         3600,
-        VOTE_WINDOW,
+        COMMIT_WINDOW,
         3600,
         MAX_OBJECTION_WINDOW_SECS + 1
     ));
@@ -742,7 +795,7 @@ fn objection_window_out_of_bounds_rejected() {
         20 * XLM,
         2 * XLM,
         3600,
-        VOTE_WINDOW,
+        COMMIT_WINDOW,
         3600,
         MIN_OBJECTION_WINDOW_SECS
     ));
@@ -751,7 +804,7 @@ fn objection_window_out_of_bounds_rejected() {
         20 * XLM,
         2 * XLM,
         3600,
-        VOTE_WINDOW,
+        COMMIT_WINDOW,
         3600,
         MAX_OBJECTION_WINDOW_SECS
     ));
@@ -766,7 +819,7 @@ fn duration_and_other_time_caps_rejected() {
         20 * XLM,
         2 * XLM,
         MAX_DURATION_SECS + 1,
-        VOTE_WINDOW,
+        COMMIT_WINDOW,
         3600,
         600
     ));
@@ -776,17 +829,17 @@ fn duration_and_other_time_caps_rejected() {
         20 * XLM,
         2 * XLM,
         3600,
-        VOTE_WINDOW,
+        COMMIT_WINDOW,
         MAX_ACCEPT_WINDOW_SECS + 1,
         600
     ));
-    // Vote window below 60s or over 7 days.
+    // Commit window below 60s or over 7 days.
     assert!(!try_create_params(
         &s,
         20 * XLM,
         2 * XLM,
         3600,
-        MIN_VOTE_WINDOW_SECS - 1,
+        MIN_COMMIT_WINDOW_SECS - 1,
         3600,
         600
     ));
@@ -795,7 +848,7 @@ fn duration_and_other_time_caps_rejected() {
         20 * XLM,
         2 * XLM,
         3600,
-        MAX_VOTE_WINDOW_SECS + 1,
+        MAX_COMMIT_WINDOW_SECS + 1,
         3600,
         600
     ));
@@ -805,8 +858,48 @@ fn duration_and_other_time_caps_rejected() {
         20 * XLM,
         2 * XLM,
         MAX_DURATION_SECS,
-        MAX_VOTE_WINDOW_SECS,
+        MAX_COMMIT_WINDOW_SECS,
         MAX_ACCEPT_WINDOW_SECS,
         600
     ));
+}
+
+#[test]
+fn split_commit_reveal_deadlines() {
+    // Commit window 100s, reveal window 100s (helper uses one value
+    // for both). Early reveal is blocked until all commit or the
+    // commit deadline passes; settle waits for the reveal deadline
+    // unless everyone revealed.
+    let s = setup(5);
+    let id = create_and_prove_in_pool(&s, POOL, 3600, 100);
+    let jury = s.client.object_to_proof(&s.beneficiary, &id);
+    let ch = s.client.get_challenge(&id);
+    assert_eq!(ch.reveal_deadline, ch.commit_deadline + 100);
+    let (j0, j1, j2) = (
+        jury.get(0).unwrap(),
+        jury.get(1).unwrap(),
+        jury.get(2).unwrap(),
+    );
+    s.client
+        .commit_vote(&j0, &id, &commit_hash(&s.env, &j0, id, true, &[1u8; 8]));
+    // Early reveal blocked: not everyone committed, deadline not hit.
+    assert!(s
+        .client
+        .try_reveal_vote(&j0, &id, &true, &Bytes::from_slice(&s.env, &[1u8; 8]))
+        .is_err());
+    s.client
+        .commit_vote(&j1, &id, &commit_hash(&s.env, &j1, id, true, &[2u8; 8]));
+    s.client
+        .commit_vote(&j2, &id, &commit_hash(&s.env, &j2, id, false, &[3u8; 8]));
+    // All committed: reveal opens immediately, no waiting.
+    s.client
+        .reveal_vote(&j0, &id, &true, &Bytes::from_slice(&s.env, &[1u8; 8]));
+    // Not all revealed and reveal deadline not reached: no settle.
+    assert!(s.client.try_settle(&id).is_err());
+    s.client
+        .reveal_vote(&j1, &id, &true, &Bytes::from_slice(&s.env, &[2u8; 8]));
+    s.client
+        .reveal_vote(&j2, &id, &false, &Bytes::from_slice(&s.env, &[3u8; 8]));
+    // Full reveal decides and settles immediately (2-1 pass).
+    assert_eq!(s.client.settle(&id), OUTCOME_PASS);
 }

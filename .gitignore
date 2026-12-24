@@ -1,6 +1,8 @@
 .env
+.ai-juror-state.json
 target/
 node_modules/
 dist/
 *.wasm
 .DS_Store
+.invite-link.txt

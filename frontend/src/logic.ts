@@ -209,6 +209,20 @@ export function proofDeadlineMissed(status: number, nowMs: number, deadlineMs: n
   return status === 6 && nowMs > deadlineMs && !proofInFlight;
 }
 
+/**
+ * Split commit/reveal deadlines: reveal opens only when every juror has
+ * committed or the commit deadline has passed — whichever first — so no
+ * juror can see another's vote before locking in their own (the contract
+ * enforces the same gate with TooEarly). A missing commit deadline
+ * (unsynced challenge) keeps reveal locked until all commit.
+ */
+export function revealIsOpen(
+  committed: number, jurySize: number, nowMs: number, commitDeadlineMs: number | null | undefined,
+): boolean {
+  if (jurySize > 0 && committed >= jurySize) return true;
+  return Boolean(commitDeadlineMs && nowMs > commitDeadlineMs);
+}
+
 /** Seconds the device clock may differ from chain time before we warn. */
 export const CLOCK_SKEW_WARN_SECS = 60;
 

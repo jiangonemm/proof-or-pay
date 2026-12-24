@@ -1,7 +1,7 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
 import {
-  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed, isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofPhotoTooSmall,
+  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed, revealIsOpen, isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofPhotoTooSmall,
 } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
@@ -122,8 +122,10 @@ interface Challenge {
   example?: boolean;
   createdAt: number;
   poolId?: string; // u64 as string (bigint-safe in localStorage)
-  voteWindowSecs?: number;
-  voteDeadline?: number | null; // ms epoch; settle unlocks after this even if not all revealed
+  commitWindowSecs?: number;
+  revealWindowSecs?: number;
+  commitDeadline?: number | null; // ms epoch; reveal opens after this (or when all committed)
+  revealDeadline?: number | null; // ms epoch; settle unlocks after this even if not all revealed
   votesSynced?: boolean; // votes below were read back from the chain
   durationSecs?: number; // proof time; the clock starts when the friend accepts
   proofPhoto?: string; // data URL of the proof photo (browser-stored; hash anchored on-chain)
@@ -159,7 +161,7 @@ interface State {
 // accounts and idempotency records saved against the old contract must not
 // carry over — a fresh key starts clean instead of resurrecting them.
 // (The language preference keeps its own separate key in i18n/index.ts.)
-const LS_KEY = 'proof-or-pay-v3';
+const LS_KEY = 'proof-or-pay-v4'; // v4: split commit/reveal deadlines, new contract
 const statusLabel = (status: number): string => t(`status.${status}` as MessageKey);
 const STATUS_CLASS = ['open', 'proof', 'jury', 'decided', 'settled', 'expired', 'open', 'settled'];
 
@@ -271,7 +273,8 @@ function invalidateBalances(): void {
 }
 
 // Demo timing / contract minimums (kept in sync with the contract).
-const VOTE_WINDOW_SECS = 600;
+const COMMIT_WINDOW_SECS = 300; // demo: 5 min to commit, then reveal opens
+const REVEAL_WINDOW_SECS = 300; // demo: 5 min to reveal after the commit deadline
 const ACCEPT_WINDOW_SECS = 86400; // friend has 24h to accept (cross-device, real life)
 const OBJECTION_WINDOW_SECS = 600; // demo-shortened to 10 min so judges can watch it close; production would be hours
 const MIN_FEE_XLM = 1; // contract rejects verification fees below 1 XLM
@@ -752,8 +755,10 @@ async function refreshFromChain(ch: Challenge, background = false): Promise<bool
     }
     if (raw.beneficiary) ch.beneficiary = String(raw.beneficiary);
     if (raw.pool_id !== undefined && raw.pool_id !== null) ch.poolId = String(raw.pool_id);
-    if (raw.vote_window_secs) ch.voteWindowSecs = num(raw.vote_window_secs, ch.voteWindowSecs ?? VOTE_WINDOW_SECS);
-    if (raw.vote_deadline) ch.voteDeadline = num(raw.vote_deadline, 0) * 1000;
+    if (raw.commit_window_secs) ch.commitWindowSecs = num(raw.commit_window_secs, ch.commitWindowSecs ?? COMMIT_WINDOW_SECS);
+    if (raw.reveal_window_secs) ch.revealWindowSecs = num(raw.reveal_window_secs, ch.revealWindowSecs ?? REVEAL_WINDOW_SECS);
+    if (raw.commit_deadline) ch.commitDeadline = num(raw.commit_deadline, 0) * 1000;
+    if (raw.reveal_deadline) ch.revealDeadline = num(raw.reveal_deadline, 0) * 1000;
     if (raw.objection_window_secs) ch.objectionWindowSecs = num(raw.objection_window_secs, ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS);
     if (raw.proof_at && num(raw.proof_at, 0) > 0) {
       ch.objectionDeadline = (num(raw.proof_at, 0) + (ch.objectionWindowSecs ?? OBJECTION_WINDOW_SECS)) * 1000;
@@ -1056,7 +1061,7 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
       send: (opts) => chain.createChallenge(
         keypairOf(me), beneficiary, poolIdBigInt(), goal,
         xlmToStroops(stake), xlmToStroops(fee),
-        durationSecs, VOTE_WINDOW_SECS, ACCEPT_WINDOW_SECS, OBJECTION_WINDOW_SECS, opts,
+        durationSecs, COMMIT_WINDOW_SECS, REVEAL_WINDOW_SECS, ACCEPT_WINDOW_SECS, OBJECTION_WINDOW_SECS, opts,
       ),
       simulate: () => state.nextLocalId,
     });
@@ -1084,7 +1089,7 @@ async function createChallenge(opts?: { goal: string; stake: number; fee: number
       status: 0, proofHash: '', proofUri: '', jury: [], outcome: 0,
       votes: {}, createdAt: Date.now(),
       poolId: state.poolId ?? undefined,
-      voteWindowSecs: VOTE_WINDOW_SECS, voteDeadline: null,
+      commitWindowSecs: COMMIT_WINDOW_SECS, revealWindowSecs: REVEAL_WINDOW_SECS, commitDeadline: null, revealDeadline: null,
       objectionWindowSecs: OBJECTION_WINDOW_SECS, objectionDeadline: null,
       acceptDeadline: chainNowMs() + ACCEPT_WINDOW_SECS * 1000,
       durationSecs,
@@ -1250,7 +1255,8 @@ async function objectToProof(ch: Challenge): Promise<void> {
     const { value } = res;
     ch.jury = Array.isArray(value) && value.length ? (value as string[]).map(String) : ch.jury;
     ch.status = 2;
-    ch.voteDeadline = chainNowMs() + (ch.voteWindowSecs ?? VOTE_WINDOW_SECS) * 1000;
+    ch.commitDeadline = chainNowMs() + (ch.commitWindowSecs ?? COMMIT_WINDOW_SECS) * 1000;
+    ch.revealDeadline = ch.commitDeadline + (ch.revealWindowSecs ?? REVEAL_WINDOW_SECS) * 1000;
     if (!ch.jury.includes(state.actingJuror)) state.actingJuror = ch.jury[0] ?? '';
     save();
     await refreshFromChain(ch);
@@ -1617,7 +1623,7 @@ async function settle(ch: Challenge): Promise<void> {
       ch.outcome = 1;
     } else {
       if (ch.status === 2) {
-        // Vote deadline passed with votes unrevealed: revealed votes decide
+        // Reveal deadline passed with votes unrevealed: revealed votes decide
         // locally; refreshFromChain below overwrites with the chain verdict.
         const revealed = ch.jury.map((k) => ch.votes[k]).filter((v) => v?.revealed);
         const passes = revealed.filter((v) => v?.vote).length;
@@ -1712,6 +1718,11 @@ async function autoCommit(ch: Challenge): Promise<void> {
 
 async function autoReveal(ch: Challenge): Promise<void> {
   if (busy) return;
+  const committedCount = ch.jury.filter((k) => ch.votes[k]?.commitHash).length;
+  if (!revealIsOpen(committedCount, ch.jury.length, chainNowMs(), ch.commitDeadline)) {
+    toast(t('toast.revealLocked', { n: ch.jury.length - committedCount }), true);
+    return;
+  }
   busy = 'autoreveal';
   render();
   try {
@@ -1738,7 +1749,7 @@ async function autoReveal(ch: Challenge): Promise<void> {
 // ---------------------------------------------------------------------------
 // 30-second replay — real historical testnet transactions, zero chain calls.
 // Data hardcoded from deployments/testnet.json (challenge #1 pass 2-1 with
-// code U5XF, challenge #2 timeout payout). Judges who don't want to wait
+// code MFQQ, challenge #2 timeout payout). Judges who don't want to wait
 // for Friendbot + registrations can watch the whole loop land, hash by
 // hash, and click through to stellar.expert. It cannot fail: no wallet,
 // no RPC, no simulation — just the receipts.
@@ -1769,33 +1780,33 @@ function replaySteps(): ReplayStep[] {
     ({ label: `${fn} · ${t('replay.juror', { n })}`, hash });
   return [
     step(1, '🔥', 'var(--lime)', [
-      { label: 'create_challenge #1', hash: '15733e8819f038cb3c0cdc64de080d208eb39bda93ce7565f4e076dc715578e1' },
-      { label: `accept_challenge #1 (${t('role.friendPlain').toLowerCase()})`, hash: 'dbac967f37fb1dbec22744aa7067ee426a726851404055e62dce1d73fbfb25e7' },
+      { label: 'create_challenge #1', hash: '475f2dee2d0826acd5172fd809a9573bc80c007749af5261f38fa21c41ca1937' },
+      { label: `accept_challenge #1 (${t('role.friendPlain').toLowerCase()})`, hash: 'a705a871290daba60d7bdf78c2302845d8b16c74c669f8ab9faba91e4ed622b4' },
     ]),
     step(2, '📸', 'var(--cyan)', [
-      { label: 'submit_proof #1', hash: '169df4a112554f811308469a776086d561fa6645863c0461a2dc7f4ffa4ab9a1' },
+      { label: 'submit_proof #1', hash: 'f679e4a1593084633477b5d3a22dd3ff28c7da8eedc59bad34140ae952c06df1' },
     ]),
     step(3, '🙋', 'var(--pink)', [
-      { label: 'object_to_proof #1', hash: '6859d7a015d468d11adc3da2df8d89e7206d542315a70cc0b43a898d0ea4257c' },
+      { label: 'object_to_proof #1', hash: 'd6a3bd8ce57da84a4a1c0d1b3b148a78cd60e573c545494053098e484ec6686b' },
     ]),
     step(4, '🔒', 'var(--paper2)', [
-      jurorTx('commit_vote', 1, 'd5cea61ab6423591cca5cc4f8054d9541c9dfc6e023581e4ae4de60347d8281b'),
-      jurorTx('commit_vote', 2, '90fc755e91f49be846bf9ec90f3b23c6264720eb7df03b09ffa407ebe7ba95e5'),
-      jurorTx('commit_vote', 3, '11243f5cb7de4ec8a31768f63183184e9699a39735a13febcab1bc25b2b341e9'),
+      jurorTx('commit_vote', 1, '2cd8ed64b606ba7c72a31a246483761c6e595c1daa809c4a12f5038017b596d7'),
+      jurorTx('commit_vote', 2, '64466520c0d1e8c880aac90aa6e583c4409164f5ba256979a15df0ce31eeb727'),
+      jurorTx('commit_vote', 3, 'ae7a53c8d05871f7cf93097f1a97e1f0ff0357d7b4e674d1fc0f0d58347ed9c8'),
     ]),
     step(5, '🔓', '#d9d0ff', [
-      jurorTx('reveal_vote', 1, '68fe4ddb0f598a50db0b2f3080abfda547e9761880d953bbf701c5d64d9bd245'),
-      jurorTx('reveal_vote', 2, '857229f4722cacccc6f3f4240b21d9af93b1ca2368f0b026c8657431a3608315'),
-      jurorTx('reveal_vote', 3, '82e59b41b16f3c74fcca84f4d91a16c11adcc0f482286d453b6a43a7e24b238a'),
+      jurorTx('reveal_vote', 1, 'f770b07c2bdfadbc006232d3ca16735e22a8820d345cf2ea3e0cd1418bef6ed0'),
+      jurorTx('reveal_vote', 2, 'afb7371d1d51866571270ec1ccdbc72f4cbf076dc9c694d799d5da5df8fd34b4'),
+      jurorTx('reveal_vote', 3, '355bfe20b2baa5ec752cb2ecede8557acc4c43b0741f222de82c2242a58c63e2'),
     ]),
     step(6, '🏁', 'var(--lime)', [
-      { label: 'settle #1', hash: '7992e5f359434006134049896e9734fd91f2d4fce4c9d1d910d86a9d3d83f541' },
+      { label: 'settle #1', hash: '9607e23763cdd4b02a1ebc2bf56064e608900c07a9f5f612dac89dcbb41cab04' },
     ]),
     step(7, '⏰', 'var(--paper2)', [
-      { label: 'create_challenge #2', hash: '2b6c1b79d906a18a4d4fd60a938352f4aff90925b63b369baecd3f1e403fd42c' },
+      { label: 'create_challenge #2', hash: '3af45f9e9101d134728ce1f4401e95680e8ef1ad7d57c47066b58458b54ef6c7' },
     ]),
     step(8, '💸', '#ffb3a3', [
-      { label: 'settle #2', hash: '34a202e1d128a7d4eb9ab28e0b5fdd0b63485cab5170fc9ce3259afbc848c214' },
+      { label: 'settle #2', hash: '7aca6e7673c6e85a67b3b64ef0c7aa99ed92eeb6212b59dd125de0c876e11c6d' },
     ]),
   ];
 }
@@ -2317,7 +2328,9 @@ function activeChallengeHtml(): string {
   } else if (ch.status === 2) {
     const jurySize = ch.jury.length;
     const allCommitted = jurySize > 0 && committed === jurySize;
-    const voteExpired = Boolean(ch.voteDeadline && now > ch.voteDeadline);
+    const revealOpen = revealIsOpen(committed, jurySize, now, ch.commitDeadline);
+    const voteExpired = Boolean(ch.revealDeadline && now > ch.revealDeadline);
+    const phaseDeadline = revealOpen ? ch.revealDeadline : ch.commitDeadline;
     const votableHere = ch.jury.some((k) => accountByKey(k) && (!ch.votes[k]?.commitHash || ch.votes[k]?.pending));
     const revealableHere = ch.jury.some((k) => ch.votes[k]?.saltHex && !ch.votes[k]?.revealed);
     const majorityNeeded = Math.floor(jurySize / 2) + 1;
@@ -2326,9 +2339,9 @@ function activeChallengeHtml(): string {
     actionHtml = `
       <h3>${t('jury.title')}</h3>
       <div class="jury-row">${ch.jury.map((k) => jurorCardHtml(ch, k)).join('')}</div>
-      ${ch.voteDeadline ? `<p class="hint">${t('jury.voteDeadline', {
-        urgent: voteExpired ? 'urgent' : '', deadline: ch.voteDeadline,
-        left: fmtCountdown(ch.voteDeadline - now) })}</p>` : ''}
+      ${phaseDeadline ? `<p class="hint">${t(revealOpen ? 'jury.revealDeadline' : 'jury.commitDeadline', {
+        urgent: voteExpired ? 'urgent' : '', deadline: phaseDeadline,
+        left: fmtCountdown(phaseDeadline - now) })}</p>` : ''}
       ${voteExpired && revealed < jurySize ? `
         <div class="verdict fail">${t('jury.deadlinePassed')}</div>
         <p class="sub">${t('jury.deadlinePassedSub', { revealed, total: jurySize })}</p>
@@ -2356,14 +2369,14 @@ function activeChallengeHtml(): string {
           <p class="sub" style="margin-top:12px">${allCommitted
             ? t('jury.committedAllIn', { name: esc(labelFor(acting)) })
             : t('jury.committedWaiting', { name: esc(labelFor(acting)), n: jurySize - committed })}</p>
-          <button class="btn lime" data-action="reveal" ${busy ? 'disabled' : ''}>${t('jury.revealMine')}</button>`
+          <button class="btn lime" data-action="reveal" ${busy || !revealOpen ? 'disabled' : ''}>${revealOpen ? t('jury.revealMine') : t('jury.revealLockedBtn')}</button>`
         : `<p class="sub" style="margin-top:12px">${t('jury.revealedCount', { revealed, total: jurySize })}</p>`}
       ` : `
         <p class="sub">${t('jury.blindSub', { total: jurySize })}</p>
         <button class="btn" data-action="role-juror">${t('jury.switchView')}</button>`}
       ${voteExpired ? '' : `<div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap">
         ${committed < jurySize && votableHere ? `<button class="btn small" data-action="auto-commit" ${busy ? 'disabled' : ''}>${t('jury.autoCommit')}</button>` : ''}
-        ${revealableHere ? `<button class="btn small lime" data-action="auto-reveal" ${busy ? 'disabled' : ''}>${t('jury.autoReveal')}</button>` : ''}
+        ${revealableHere && revealOpen ? `<button class="btn small lime" data-action="auto-reveal" ${busy ? 'disabled' : ''}>${t('jury.autoReveal')}</button>` : ''}
       </div>
       ${!allCommitted && !votableHere ? `<p class="hint">${t('jury.remainingElsewhere', { n: jurySize - committed })}</p>` : ''}
       ${allCommitted && !revealableHere && revealed < jurySize ? `<p class="hint">${t('jury.hiddenElsewhere', { n: jurySize - revealed })}</p>` : ''}`}
@@ -2406,7 +2419,7 @@ function activeChallengeHtml(): string {
       <div class="cell"><div class="k">${t('arena.friendWatching')}</div><div class="v" style="font-size:.95rem">${esc(displayLabel(ch.beneficiaryLabel))}</div></div>
       <div class="cell"><div class="k">${t('arena.challenger')}</div><div class="v mono">${esc(shortAddr(ch.challenger))}</div></div>
       <div class="cell"><div class="k">${t('arena.proofCode')}</div><div class="v mono">${esc(ch.code)}</div></div>
-      ${ch.status === 2 && ch.voteDeadline ? `<div class="cell"><div class="k">${t('arena.voteDeadline')}</div><div class="v countdown ${now > ch.voteDeadline ? 'urgent' : ''}" data-countdown="${ch.voteDeadline}">${fmtCountdown(ch.voteDeadline - now)}</div></div>` : ''}
+      ${ch.status === 2 && (ch.commitDeadline || ch.revealDeadline) ? `<div class="cell"><div class="k">${t(revealIsOpen(ch.jury.filter((k) => ch.votes[k]?.commitHash).length, ch.jury.length, now, ch.commitDeadline) ? 'arena.revealDeadline' : 'arena.commitDeadline')}</div><div class="v countdown ${ch.revealDeadline && now > ch.revealDeadline ? 'urgent' : ''}" data-countdown="${revealIsOpen(ch.jury.filter((k) => ch.votes[k]?.commitHash).length, ch.jury.length, now, ch.commitDeadline) ? ch.revealDeadline : ch.commitDeadline}">${fmtCountdown(((revealIsOpen(ch.jury.filter((k) => ch.votes[k]?.commitHash).length, ch.jury.length, now, ch.commitDeadline) ? ch.revealDeadline : ch.commitDeadline) ?? now) - now)}</div></div>` : ''}
     </div>
     ${[2, 3, 4, 5].includes(ch.status) && ch.proofHash && !/^0+$/.test(ch.proofHash) ? proofHtml(ch) : ''}
     ${actionFirst ? '' : actionHtml}
@@ -2895,13 +2908,15 @@ window.setInterval(() => {
   const ch = activeChallenge();
   if (!ch || ch.example) return;
   // Re-render once when a clock crosses zero so the right button appears:
-  // proof deadline -> settle payout; vote deadline -> settle with revealed
+  // proof deadline -> settle payout; commit deadline -> reveal opens;
+  // reveal deadline -> settle with revealed
   // votes. A decided verdict needs no clock: it settles immediately.
   const crossings: [boolean, string, string][] = [
     [proofDeadlineMissed(ch.status, now, ch.deadline, busy === 'proof'), `${ch.id}:proof`, t('sync.proofDeadline')],
     [ch.status === 1 && Boolean(ch.objectionDeadline && now > ch.objectionDeadline), `${ch.id}:objection`, t('sync.objectionClosed')],
     [ch.status === 0 && Boolean(ch.acceptDeadline && now > ch.acceptDeadline), `${ch.id}:accept`, t('sync.acceptClosed')],
-    [ch.status === 2 && Boolean(ch.voteDeadline && now > ch.voteDeadline), `${ch.id}:vote`, t('sync.voteDeadline')],
+    [ch.status === 2 && Boolean(ch.commitDeadline && now > ch.commitDeadline), `${ch.id}:commit`, t('sync.commitDeadline')],
+    [ch.status === 2 && Boolean(ch.revealDeadline && now > ch.revealDeadline), `${ch.id}:reveal`, t('sync.revealDeadline')],
   ];
   for (const [crossed, key, msg] of crossings) {
     if (crossed && expiryRenderedFor !== key) {
@@ -3032,7 +3047,7 @@ async function recoverPendingCreates(): Promise<boolean> {
               stakeXlm: Number(rec.meta?.stakeStroops) / 1e7, feeXlm: Number(rec.meta?.feeStroops ?? 0) / 1e7,
               deadline: 0, code: '', status: 0, proofHash: '', proofUri: '', jury: [],
               outcome: 0, votes: {}, createdAt: rec.createdAt, poolId: String(rec.meta?.poolId ?? ''),
-              voteWindowSecs: VOTE_WINDOW_SECS, voteDeadline: null,
+              commitWindowSecs: COMMIT_WINDOW_SECS, revealWindowSecs: REVEAL_WINDOW_SECS, commitDeadline: null, revealDeadline: null,
               objectionWindowSecs: OBJECTION_WINDOW_SECS, objectionDeadline: null,
               acceptDeadline: null,
             };

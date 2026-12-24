@@ -80,13 +80,44 @@ const hashOk = sha256(proof).equals(Buffer.from(ch.proof_hash));
 const vote = codeOk && hashOk;
 console.log(`judging: codeOk=${codeOk} hashOk=${hashOk} -> vote ${vote ? "PASS" : "FAIL"}`);
 
-const salt = newSalt();
-await sendTx(me, invoke(CONTRACT_ID, "commit_vote",
-  [addr(me.publicKey()), u64(CHALLENGE_ID),
-   bytesN32(commitHash(vote, salt, me.publicKey(), CHALLENGE_ID))]), "AI juror commits blind vote");
-// In production the agent waits for all commits; reveal is safe anytime
-// after committing because the hash binds the vote.
-await sendTx(me, invoke(CONTRACT_ID, "reveal_vote",
-  [addr(me.publicKey()), u64(CHALLENGE_ID), nativeToScVal(vote, { type: "bool" }), bytes(salt)]),
-  "AI juror reveals vote");
+// Split commit/reveal deadlines: reveal is locked (TooEarly) until
+// every juror commits or the commit deadline passes. COMMIT_ONLY=1
+// commits and saves {vote, salt} to .ai-juror-state.json (gitignored
+// via .env pattern? no — keep it local, it is a vote salt, not a key);
+// REVEAL_ONLY=1 loads it and reveals. Default: commit, then poll
+// reveal until the gate opens or the reveal deadline passes.
+import { readFileSync, writeFileSync } from "node:fs";
+const STATE = new URL("../.ai-juror-state.json", import.meta.url).pathname;
+let voteFinal = vote;
+let salt;
+if (process.env.REVEAL_ONLY) {
+  const st = JSON.parse(readFileSync(STATE, "utf8"));
+  if (BigInt(st.challengeId) !== CHALLENGE_ID) throw new Error("state is for another challenge");
+  voteFinal = st.vote;
+  salt = Buffer.from(st.saltHex, "hex");
+} else {
+  salt = newSalt();
+  await sendTx(me, invoke(CONTRACT_ID, "commit_vote",
+    [addr(me.publicKey()), u64(CHALLENGE_ID),
+     bytesN32(commitHash(vote, salt, me.publicKey(), CHALLENGE_ID))]), "AI juror commits blind vote");
+  writeFileSync(STATE, JSON.stringify({ challengeId: String(CHALLENGE_ID), vote, saltHex: salt.toString("hex") }) + "\n");
+  if (process.env.COMMIT_ONLY) {
+    console.log("committed; reveal locked until all commit or commit deadline (run REVEAL_ONLY=1 later)");
+    process.exit(0);
+  }
+}
+for (;;) {
+  try {
+    await sendTx(me, invoke(CONTRACT_ID, "reveal_vote",
+      [addr(me.publicKey()), u64(CHALLENGE_ID), nativeToScVal(voteFinal, { type: "bool" }), bytes(salt)]),
+      "AI juror reveals vote");
+    break;
+  } catch (e) {
+    if (!/TooEarly|#18/.test(String(e))) throw e;
+    const cur = await readContract(CONTRACT_ID, "get_challenge", [u64(CHALLENGE_ID)], me.publicKey());
+    if (Math.floor(Date.now() / 1000) > Number(cur.reveal_deadline)) throw e;
+    console.log("reveal still locked (waiting for all commits / commit deadline)…");
+    await new Promise((r) => setTimeout(r, 15000));
+  }
+}
 console.log("done — verification fee lands at settle() if in the majority");

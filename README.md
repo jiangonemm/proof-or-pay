@@ -36,62 +36,59 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
    jury pool, and you walk stake → friend accepts → proof photo → objection/default-pass → settle yourself. You can also copy an invite link and act as the friend from another device — no wallet, no signup.
    Budget 1–2 minutes; every step shows its tx hash.
 3. **Verify on-chain** — contract
-   [`CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU`](https://stellar.expert/explorer/testnet/contract/CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU);
-   key txs: [create](https://stellar.expert/explorer/testnet/tx/15733e8819f038cb3c0cdc64de080d208eb39bda93ce7565f4e076dc715578e1) ·
-   [friend accepts](https://stellar.expert/explorer/testnet/tx/dbac967f37fb1dbec22744aa7067ee426a726851404055e62dce1d73fbfb25e7) ·
-   [proof](https://stellar.expert/explorer/testnet/tx/169df4a112554f811308469a776086d561fa6645863c0461a2dc7f4ffa4ab9a1) ·
-   [friend objects → jury](https://stellar.expert/explorer/testnet/tx/6859d7a015d468d11adc3da2df8d89e7206d542315a70cc0b43a898d0ea4257c) ·
-   [settle](https://stellar.expert/explorer/testnet/tx/7992e5f359434006134049896e9734fd91f2d4fce4c9d1d910d86a9d3d83f541) ·
-   [timeout payout](https://stellar.expert/explorer/testnet/tx/34a202e1d128a7d4eb9ab28e0b5fdd0b63485cab5170fc9ce3259afbc848c214) ·
-   [default pass (no objection)](https://stellar.expert/explorer/testnet/tx/81189809942e8707ec824836f4029df6208e369855fd953712ee58210275eeb1) ·
-   [declined → refund](https://stellar.expert/explorer/testnet/tx/11a6b92bbc0fb192f9df624db70ef793320a785b6697edcd1c71a45799d67de3) ·
-   all hashes in [`deployments/testnet.json`](deployments/testnet.json).
-4. **Run the tests** — `cargo test` (23/23 contract unit tests: accept/decline/default-pass/objection
-   loops, loser-pays-jury both ways, pool isolation, vote-deadline
+   [`CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG`](https://stellar.expert/explorer/testnet/contract/CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG);
+   every demo transaction hash (create / accept / proof / object /
+   commit / reveal / settle for each loop below) is recorded in
+   [`deployments/testnet.json`](deployments/testnet.json).
+4. **Run the tests** — `cargo test` (24/24 contract unit tests: accept/decline/default-pass/objection
+   loops, loser-pays-jury both ways, pool isolation, split
+   commit/reveal deadlines with the blindness gate, reveal-deadline
    settlement, copied-commit rejection, party exclusion, parameter caps,
    and final immediately-settleable verdicts) and
-   `cd frontend && npm test` (14 logic tests + i18n parity, 15 in total: cross-device verdict display,
+   `cd frontend && npm test` (15 logic tests + i18n parity, 16 in total: cross-device verdict display,
    invite secret export guard, invite sanitization, contract-bound v3 invites,
    concurrent-create idempotency, vote-pick persistence, refresh recovery).
 
 ## Live on Stellar testnet
 
-- Contract: [`CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU`](https://stellar.expert/explorer/testnet/contract/CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU)
-- Superseded note: the previous contract `CDF4YLMXYUKUR4KZFMYOW5DHTBDHNZQ5ULA2PZDHHXNTTIHLJ2QTXHTA` is abandoned
+- Contract: [`CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG`](https://stellar.expert/explorer/testnet/contract/CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG)
+  (split commit/reveal deadlines; see "How it works" step 5).
+- Superseded note: the previous contract `CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU` is superseded
+  (its real case #5, code `V8NB`, was abandoned there and re-staked
+  on the current contract as challenge #5, code `T29U`); the contract before that,
+  `CDF4YLMXYUKUR4KZFMYOW5DHTBDHNZQ5ULA2PZDHHXNTTIHLJ2QTXHTA`, is likewise abandoned
   (its old real case #15 was abandoned there); the pre-redesign v1 contract
   `CDB2…SURK2` is preserved at git tag `v1-jury-always` with its deployment
   record in `deployments/testnet-v1-jury-always.json`.
-- Challenge #1 — friend objected, jury ruled 2–1 PASS (code `U5XF`), settled immediately, objector paid jury:
-  [create](https://stellar.expert/explorer/testnet/tx/15733e8819f038cb3c0cdc64de080d208eb39bda93ce7565f4e076dc715578e1) · [accept](https://stellar.expert/explorer/testnet/tx/dbac967f37fb1dbec22744aa7067ee426a726851404055e62dce1d73fbfb25e7) ·
-  [proof](https://stellar.expert/explorer/testnet/tx/169df4a112554f811308469a776086d561fa6645863c0461a2dc7f4ffa4ab9a1) · [object](https://stellar.expert/explorer/testnet/tx/6859d7a015d468d11adc3da2df8d89e7206d542315a70cc0b43a898d0ea4257c) · [settle](https://stellar.expert/explorer/testnet/tx/7992e5f359434006134049896e9734fd91f2d4fce4c9d1d910d86a9d3d83f541)
-- Challenge #2 — accepted, no proof, timeout auto-payout:
-  [create](https://stellar.expert/explorer/testnet/tx/2b6c1b79d906a18a4d4fd60a938352f4aff90925b63b369baecd3f1e403fd42c) · [accept](https://stellar.expert/explorer/testnet/tx/a5e95db747a9a6ace11ae5fe4efd63c035a21a2eb185dd62563b1c250191559c) · [settle expired](https://stellar.expert/explorer/testnet/tx/34a202e1d128a7d4eb9ab28e0b5fdd0b63485cab5170fc9ce3259afbc848c214)
-- Challenge #3 — proof in, no objection, **default pass**, full refund:
-  [create](https://stellar.expert/explorer/testnet/tx/b3556f04df44226fffe7057b59c949a0a4377ad091da080f47cbec38cf506f84) · [accept](https://stellar.expert/explorer/testnet/tx/fbe9ac0468e189e7ce54a47a500b1b69eb45870f15c84330285138230b3f3397) ·
-  [proof](https://stellar.expert/explorer/testnet/tx/12ae007a6b30896806addabef348a6b628688bd9333928a44fb263554c5dc440) · [settle default-pass](https://stellar.expert/explorer/testnet/tx/81189809942e8707ec824836f4029df6208e369855fd953712ee58210275eeb1)
-- Challenge #4 — friend declined, full refund:
-  [create](https://stellar.expert/explorer/testnet/tx/ad933d23b89c664da32030146bfa433bd2c3ffcef875481753a821fc76f7a215) · [decline](https://stellar.expert/explorer/testnet/tx/11a6b92bbc0fb192f9df624db70ef793320a785b6697edcd1c71a45799d67de3)
-- **Real case, live now — challenge #5** on the current contract: the builder
-  staked 100 testnet XLM + 10 XLM jury-fee deposit on "Submit Proof or Pay
-  to Stellar Hacks before Dec 30 — or pay my friend" (code `V8NB`);
+- Challenge #1 — friend objected, jury ruled 2–1 PASS, settled
+  immediately once all three had revealed, objector paid jury.
+- Challenge #2 — accepted, no proof, timeout auto-payout.
+- Challenge #3 — proof in, no objection, **default pass**, full refund.
+- Challenge #4 — friend declined, full refund.
+- **Real case, live now — challenge #5** (code `T29U`) on the current
+  contract: the builder staked 100 testnet XLM + 10 XLM jury-fee deposit on "Submit Proof or Pay
+  to Stellar Hacks before Dec 30 — or pay my friend";
   beneficiary is Daisy (demo identity) via the private invite link.
   Accept window 24h; proof duration runs from acceptance and is sized so
   prompt acceptance lands the proof deadline at **2026-12-28 21:00 KST**;
-  objection window 6h, vote window 24h, so it is settleable on Dec 29 for
-  the video, ahead of the Dec 30 submission goal:
-  [create](https://stellar.expert/explorer/testnet/tx/5e7efdd83ed65eeb6e4813d4b7a689b4bcc367c9a2e094a1bd1c3269434eb0c0).
+  objection window 6h, then — if a jury is convened — 12h to commit and
+  12h to reveal (reveal opens as soon as all three jurors have
+  committed, so a prompt jury still settles on Dec 29 for the video,
+  ahead of the Dec 30 submission goal; undisputed, it settles right
+  after the objection window).
   Testnet funds, real people, real deadline — see
   [`docs/real-case-kit.md`](docs/real-case-kit.md).
-- Every hash: [`deployments/testnet.json`](deployments/testnet.json)
+- Every hash for the loops above:
+  [`deployments/testnet.json`](deployments/testnet.json)
 
 ## How it works
 
 1. **Commit.** Challenger locks stake + a jury-fee deposit (minimum
    1 XLM, at most the stake and at most 10,000 XLM, enforced on-chain)
    naming a friend (beneficiary) to watch. On-chain caps also bound the
-   windows: duration ≤ 365 days, accept window ≤ 30 days, objection and
-   vote windows each 60 seconds to 7 days (the demo objection window is
-   600s).
+   windows: duration ≤ 365 days, accept window ≤ 30 days, and the
+   objection, commit and reveal windows each 60 seconds to 7 days (the
+   demo objection window is 600s; demo commit/reveal are 300s each).
    The contract issues a random code. Each challenge belongs to a
    verifier `pool_id`; pools are isolated on-chain.
 2. **Friend accepts.** The challenge is inert until the friend accepts
@@ -114,12 +111,22 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
    no jury fee. Objecting posts a matching fee deposit and convenes
    the jury — 3 jurors drawn at random, stake-weighted, both parties
    excluded, pool of at least 5.
-5. **Judge blind.** Jurors commit
-   `sha256(vote ‖ salt ‖ juror_address_xdr ‖ challenge_id)`, then reveal
-   before the vote deadline; nobody can copy or flip. No platform AI
-   pre-screen, no house judge: **jurors bring their own tech**.
+5. **Judge blind — split commit/reveal deadlines.** When the jury is
+   assigned, `commit_deadline = assignment + commit_window_secs` and
+   `reveal_deadline = commit_deadline + reveal_window_secs` (each window
+   60 seconds to 7 days; demo 300s + 300s, scripts 3600s + 3600s, real
+   case 12h + 12h). Jurors commit
+   `sha256(vote ‖ salt ‖ juror_address_xdr ‖ challenge_id)` by the commit
+   deadline. Reveal is **locked** (`TooEarly`) until all 3 jurors have
+   committed or the commit deadline passes — nobody can see another
+   juror's vote before locking in their own, so blindness is enforced
+   by the contract, not by UI convention. Nobody can copy or flip a
+   commitment either. No platform AI pre-screen, no house judge:
+   **jurors bring their own tech**.
 6. **Settle — loser pays the jury.** Majority of revealed votes decides
-   (tie fails; vote-deadline settlement and no-votes refund as before).
+   (tie fails; reveal-deadline settlement and no-votes refund as
+   before: settle opens once all jurors have revealed / the verdict is
+   decided, or after the reveal deadline on whatever was revealed).
    The single 3-juror round is final: once `DECIDED`, the challenge is
    immediately settleable, with no waiting window. The loser's fee
    deposit pays majority jurors, plus 5% slashes from
@@ -130,11 +137,10 @@ Humans and AI agents enter the pool through the same door
 (`register_verifier` with a bond; `kind` is just a label). Being a juror
 is meant to be a high bar, not something anyone is pulled into — see
 "Who can be a juror" under Honest scope. The seeded
-on-chain pool has AI juror **SENTINEL-7** bonding 80 XLM against 20 XLM
-per human (4 humans); the browser demo seeds a private pool of 8 per
-visitor — 7 simulated humans at 20 XLM + SENTINEL-7 at 50 XLM. In
-deployment challenge #1 the drawn jury was 3 humans, who were paid from
-the objector's deposit.
+on-chain pool has 8 verifiers: AI juror **SENTINEL-7** bonding
+80 XLM against 20 XLM per human (7 humans); the browser demo seeds a
+private pool of 8 per visitor — 7 simulated humans at 20 XLM +
+SENTINEL-7 at 50 XLM.
 
 ## Why this isn't Kleros (and isn't another escrow)
 
@@ -171,8 +177,8 @@ cd frontend && npm install && npm run dev
 
 The UI ships in **English and 中文** (switch in the header; default follows
 the browser language, choice persists in localStorage). All copy lives in
-typed message catalogs — `frontend/src/i18n/en.ts` (source of truth, 544
-strings) and `frontend/src/i18n/zh.ts` — so adding a language is one new
+typed message catalogs — `frontend/src/i18n/en.ts` (source of truth) and
+`frontend/src/i18n/zh.ts`, 549 strings each — so adding a language is one new
 catalog file plus one registry line in `frontend/src/i18n/index.ts`
 (see Architecture §3).
 
@@ -254,8 +260,8 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
     − own network fees` (one commit + one reveal); minority and
     non-revealing jurors are slashed instead.
   - Challenger network cost, undisputed = create + proof + settle.
-  - Measured `fee_charged` on the current contract's deployment
-    transactions (all linked above, `deployments/testnet.json`): create
+  - Measured `fee_charged` on testnet deployment transactions (hashes
+    recorded in `deployments/testnet.json`): create
     0.013 XLM, accept 0.0004, proof 0.0013, object 0.0029, commit
     0.0015–0.0030, reveal 0.0011–0.0026, settle 0.0008–0.0020. So a
     juror's two transactions cost about 0.003–0.006 XLM against a share
@@ -295,7 +301,7 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
 ## Layout
 
 ```
-contracts/proof-or-pay/   Soroban contract (Rust) + 23 unit tests
+contracts/proof-or-pay/   Soroban contract (Rust) + 24 unit tests
 frontend/                 Vite + TypeScript demo UI (no wallet needed; EN/中文 i18n in src/i18n/)
 scripts/                  deploy-and-demo.mjs, ai-juror.mjs (SENTINEL-7)
 deployments/testnet.json  contract id + every demo tx hash

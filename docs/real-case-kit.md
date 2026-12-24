@@ -1,29 +1,39 @@
 # Real-case kit
 
-Status: **Case 1 re-created 2026-12-23 on the current contract** —
-JIANG confirmed 100 XLM (testnet friendbot funds, no real money).
-Challenge **#5** on contract
-[`CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU`](https://stellar.expert/explorer/testnet/contract/CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU),
-stake 100 testnet XLM + 10 XLM jury-fee deposit, proof code `V8NB`,
-create tx
-[`5e7efdd8…eb0c0`](https://stellar.expert/explorer/testnet/tx/5e7efdd83ed65eeb6e4813d4b7a689b4bcc367c9a2e094a1bd1c3269434eb0c0).
+Status: **Case 1 live — challenge #5, code `T29U`** on the current
+contract (split
+commit/reveal deadlines) — JIANG confirmed 100 XLM (testnet friendbot
+funds, no real money). Contract
+[`CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG`](https://stellar.expert/explorer/testnet/contract/CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG),
+stake 100 testnet XLM + 10 XLM jury-fee deposit, create tx
+[`c4d8c304…811814`](https://stellar.expert/explorer/testnet/tx/c4d8c30404bb9fc1a194c1410f24de0cfed2ec6b4acfb38c81172635f2611814);
+full record in `deployments/testnet.json` under `realCase`. The invite
+link is stored locally (gitignored `.invite-link.txt`) for private
+handover to Daisy — never publish it.
 Beneficiary is Daisy (demo friend identity) via the private invite link
 (carries the demo friend secret — never publish it; invite payload v3
 embeds the contract id, so links minted for another contract are refused
 as expired/invalid). Accept window 24h; proof duration runs from
 Daisy's acceptance and is sized so prompt acceptance lands the proof
-deadline at **2026-12-28 21:00 KST**; objection window 6h, vote window
-24h — so the case is settleable on Dec 29 for the video, ahead of the
-goal to submit before Dec 30. The single 3-juror verdict, if a jury is
-convened, is final and immediately settleable (finality tradeoff: no
-appeal round can overturn it — acceptable here because the watcher is a
+deadline at **2026-12-28 21:00 KST**; objection window 6h, then — if a
+jury is convened — commit window 12h and reveal window 12h
+(`commit_deadline = assignment + 12h`, `reveal_deadline =
+commit_deadline + 12h`; reveal is locked until all 3 jurors commit or
+the commit deadline passes, so blindness is enforced on-chain). Reveal
+opens early once all three commit, so a prompt jury still settles on
+Dec 29 for the video, ahead of the goal to submit before Dec 30;
+undisputed, it settles right after the 6h objection window. The single
+3-juror verdict, if a jury is convened, is final and immediately
+settleable once all three have revealed (finality tradeoff: no appeal
+round can overturn it — acceptable here because the watcher is a
 trusted friend and the stake is testnet). Reproduce/guard:
 `scripts/real-case-create.mjs` (refuses to run twice); record in
 `deployments/testnet.json` under `realCase`.
 
-Superseded note: the earlier attempt was challenge #15 on the previous
-contract `CDF4YLMXYUKUR4KZFMYOW5DHTBDHNZQ5ULA2PZDHHXNTTIHLJ2QTXHTA`, now abandoned there; it does not count
-and its invite link is expired.
+Superseded note: the previous attempt was challenge #5 (code `V8NB`) on
+the superseded contract `CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU`, and before that challenge #15 on
+`CDF4YLMXYUKUR4KZFMYOW5DHTBDHNZQ5ULA2PZDHHXNTTIHLJ2QTXHTA`; both are
+abandoned, do not count, and their invite links are expired.
 
 ## Case 1 — JIANG vs the deadline (the submission itself)
 
@@ -31,11 +41,13 @@ and its invite link is expired.
   before Dec 30 — or pay my friend"
 - Flow: JIANG creates the challenge naming Daisy as the friend →
   sends her the invite link → Daisy accepts within 24h → JIANG submits
-  proof photo (DoraHacks submission screenshot with code `V8NB`) by the
-  proof deadline (target 2026-12-28 21:00 KST, duration from accept) →
-  Daisy does not object within 6h (default pass), or objects and the
-  3-juror jury decides within the 24h vote window → settle on Dec 29
-  for the video. If no proof: stake pays Daisy automatically.
+  proof photo (DoraHacks submission screenshot with the system-issued
+  code) by the proof deadline (target 2026-12-28 21:00 KST, duration
+  from accept) → Daisy does not object within 6h (default pass), or
+  objects and the 3-juror jury commits within 12h and reveals within
+  the following 12h (reveal opens as soon as all three have committed)
+  → settle on Dec 29 for the video. If no proof: stake pays Daisy
+  automatically.
 - To execute, JIANG confirms: stake amount (XLM), fee deposit, and
   whether Daisy uses the demo invite identity or her own address.
 

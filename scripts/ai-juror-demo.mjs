@@ -24,7 +24,7 @@ const challenger = await loadOrCreateAccount(ENV, "CHALLENGER_SECRET");
 const beneficiary = await loadOrCreateAccount(ENV, "BENEFICIARY_SECRET");
 const aiJuror = await loadOrCreateAccount(ENV, "AI_JUROR_SECRET");
 const humans = [];
-for (let i = 1; i <= 4; i++) humans.push(await loadOrCreateAccount(ENV, `JUROR${i}_SECRET`));
+for (let i = 1; i <= 7; i++) humans.push(await loadOrCreateAccount(ENV, `JUROR${i}_SECRET`));
 const byAddress = new Map([aiJuror, ...humans].map((kp) => [kp.publicKey(), kp]));
 
 let record = null;
@@ -32,7 +32,7 @@ for (let attempt = 1; attempt <= 6 && !record; attempt++) {
   const created = await sendTx(challenger, invoke(CONTRACT_ID, "create_challenge", [
     addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
     str("Gym at 6am — AI juror on duty"), i128(15n * XLM), i128(2n * XLM),
-    u64(3600), u64(120), u64(3600), u64(3600),
+    u64(3600), u64(120), u64(120), u64(3600), u64(3600),
   ]), `create challenge (attempt ${attempt})`);
   const id = BigInt(created.value);
   await sendTx(beneficiary, invoke(CONTRACT_ID, "accept_challenge",
@@ -46,29 +46,37 @@ for (let attempt = 1; attempt <= 6 && !record; attempt++) {
   ch = await readContract(CONTRACT_ID, "get_challenge", [u64(id)], challenger.publicKey());
   console.log("jury:", ch.jury);
   if (!ch.jury.includes(aiJuror.publicKey())) {
-    console.log("SENTINEL-7 not drawn; waiting out the 120s vote deadline to refund via no-votes settle…");
-    await sleep(125_000);
+    console.log("SENTINEL-7 not drawn; waiting out commit+reveal deadlines (240s) to refund via no-votes settle…");
+    await sleep(250_000);
     await sendTx(deployer, invoke(CONTRACT_ID, "settle", [u64(id)]), "no-votes deadline refund");
     continue;
   }
   record = { id: Number(id), create: created.hash, submitProof: proof.hash, objectToProof: juryTx.hash, jury: ch.jury };
 
-  // SENTINEL-7 judges and votes as its own process.
-  const out = execFileSync("node", [new URL("./ai-juror.mjs", import.meta.url).pathname], {
-    env: { ...process.env, CONTRACT_ID, CHALLENGE_ID: String(id), POOL_ID: String(POOL_ID) },
+  // SENTINEL-7 judges and commits as its own process (reveal is
+  // locked until every juror commits — split deadlines).
+  const runAi = (extra) => execFileSync("node", [new URL("./ai-juror.mjs", import.meta.url).pathname], {
+    env: { ...process.env, CONTRACT_ID, CHALLENGE_ID: String(id), POOL_ID: String(POOL_ID), ...extra },
     encoding: "utf8",
   });
+  const out = runAi({ COMMIT_ONLY: "1" });
   console.log(out);
-  const txs = [...out.matchAll(/tx=([0-9a-f]{64})/g)].map((m) => m[1]);
-  [record.aiJurorCommit, record.aiJurorReveal] = txs;
+  record.aiJurorCommit = [...out.matchAll(/tx=([0-9a-f]{64})/g)].map((m) => m[1]).at(-1);
 
-  // Human jurors vote PASS too.
+  // Human jurors commit PASS too, then everyone reveals.
+  const humanVotes = [];
   for (const a of ch.jury) {
     if (a === aiJuror.publicKey()) continue;
     const kp = byAddress.get(a);
     const salt = newSalt();
+    humanVotes.push({ a, kp, salt });
     await sendTx(kp, invoke(CONTRACT_ID, "commit_vote",
       [addr(a), u64(id), bytesN32(commitHash(true, salt, a, id))]), `human commit ${a.slice(0, 6)}`);
+  }
+  const out2 = runAi({ REVEAL_ONLY: "1" });
+  console.log(out2);
+  record.aiJurorReveal = [...out2.matchAll(/tx=([0-9a-f]{64})/g)].map((m) => m[1]).at(-1);
+  for (const { a, kp, salt } of humanVotes) {
     await sendTx(kp, invoke(CONTRACT_ID, "reveal_vote",
       [addr(a), u64(id), nativeToScVal(true, { type: "bool" }), bytes(salt)]), `human reveal ${a.slice(0, 6)}`);
   }

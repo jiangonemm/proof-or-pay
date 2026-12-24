@@ -18,7 +18,7 @@
 //! refunded. Jurors vote blind via commit-reveal; the commit hash is
 //! bound to the juror's address and the challenge id. A majority of
 //! revealed votes decides (a tie fails — the challenger carries the
-//! burden of proof). If the vote deadline passes with votes missing,
+//! burden of proof). If the reveal deadline passes with votes missing,
 //! anyone can settle: the revealed majority still decides and
 //! non-voters are slashed; if nobody revealed, all deposits and the
 //! stake are refunded and the jury is slashed to the challenger. No
@@ -50,9 +50,11 @@
 //! or rushed unreasonably: `duration_secs` at most
 //! [`MAX_DURATION_SECS`] (365 days), `accept_window_secs` at most
 //! [`MAX_ACCEPT_WINDOW_SECS`] (30 days), and both
-//! `objection_window_secs` and `vote_window_secs` between 60 seconds
+//! `objection_window_secs`, `commit_window_secs` and
+//! `reveal_window_secs` between 60 seconds
 //! and 7 days ([`MIN_OBJECTION_WINDOW_SECS`]..=[`MAX_OBJECTION_WINDOW_SECS`],
-//! [`MIN_VOTE_WINDOW_SECS`]..=[`MAX_VOTE_WINDOW_SECS`]) — long enough
+//! [`MIN_COMMIT_WINDOW_SECS`]..=[`MAX_COMMIT_WINDOW_SECS`],
+//! [`MIN_REVEAL_WINDOW_SECS`]..=[`MAX_REVEAL_WINDOW_SECS`]) — long enough
 //! for a human friend/juror to react, short enough that settlement
 //! cannot be stalled for weeks.
 //!
@@ -115,10 +117,14 @@ pub const MAX_ACCEPT_WINDOW_SECS: u64 = 30 * 86_400;
 pub const MIN_OBJECTION_WINDOW_SECS: u64 = 60;
 /// Longest objection window: 7 days.
 pub const MAX_OBJECTION_WINDOW_SECS: u64 = 7 * 86_400;
-/// Shortest jury vote window: 60 seconds.
-pub const MIN_VOTE_WINDOW_SECS: u64 = 60;
-/// Longest jury vote window: 7 days.
-pub const MAX_VOTE_WINDOW_SECS: u64 = 7 * 86_400;
+/// Shortest jury commit window: 60 seconds.
+pub const MIN_COMMIT_WINDOW_SECS: u64 = 60;
+/// Longest jury commit window: 7 days.
+pub const MAX_COMMIT_WINDOW_SECS: u64 = 7 * 86_400;
+/// Shortest jury reveal window: 60 seconds.
+pub const MIN_REVEAL_WINDOW_SECS: u64 = 60;
+/// Longest jury reveal window: 7 days.
+pub const MAX_REVEAL_WINDOW_SECS: u64 = 7 * 86_400;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -180,11 +186,18 @@ pub struct Challenge {
     pub accept_deadline: u64,
     pub objection_window_secs: u64,
     pub proof_at: u64,
-    /// Seconds jurors have to commit + reveal once assigned.
-    pub vote_window_secs: u64,
-    /// Absolute vote deadline (assignment time + `vote_window_secs`);
-    /// 0 before assignment.
-    pub vote_deadline: u64,
+    /// Seconds jurors have to commit once assigned.
+    pub commit_window_secs: u64,
+    /// Seconds jurors have to reveal after the commit deadline.
+    pub reveal_window_secs: u64,
+    /// Absolute commit deadline (assignment + `commit_window_secs`);
+    /// 0 before assignment. Reveal opens when every juror has
+    /// committed or this deadline passes, whichever comes first —
+    /// so no juror can see another's vote before locking their own.
+    pub commit_deadline: u64,
+    /// Absolute reveal deadline (`commit_deadline` +
+    /// `reveal_window_secs`); 0 before assignment.
+    pub reveal_deadline: u64,
     pub code: String,
     pub status: u32,
     pub proof_hash: BytesN<32>,
@@ -362,7 +375,7 @@ fn slash_juror(env: &Env, pool_id: u64, juror: &Address) -> i128 {
 }
 
 /// Settle a challenge whose outcome is decided (`pass`), whether by a
-/// full reveal or by the revealed majority after the vote deadline:
+/// full reveal or by the revealed majority after the reveal deadline:
 /// stake to the winner; the loser's fee deposit + slashed bonds split
 /// among majority jurors; minority, non-committing and
 /// committed-but-unrevealed jurors are slashed. Final: the single jury
@@ -438,7 +451,7 @@ fn settle_decided(env: &Env, ch: &mut Challenge, pass: bool) {
 }
 
 /// Settle a challenge whose jury revealed no votes at all before the
-/// vote deadline. Nobody judged the proof, so the challenger is made
+/// reveal deadline. Nobody judged the proof, so the challenger is made
 /// whole: stake + fee refunded, the beneficiary's objection fee
 /// refunded, and the whole jury is slashed 5% with the proceeds paid
 /// to the challenger as compensation — nothing stays stranded in the
@@ -554,9 +567,9 @@ impl ProofOrPay {
     /// proof, the beneficiary has `objection_window_secs`
     /// ([`MIN_OBJECTION_WINDOW_SECS`]..=[`MAX_OBJECTION_WINDOW_SECS`])
     /// to object before the proof passes by default.
-    /// `vote_window_secs`
-    /// ([`MIN_VOTE_WINDOW_SECS`]..=[`MAX_VOTE_WINDOW_SECS`]) is how
-    /// long a convened jury has to commit and reveal. Out-of-range
+    /// `commit_window_secs` and `reveal_window_secs` (each
+    /// 60 seconds..=7 days) are how long a convened jury has to
+    /// commit, then to reveal. Out-of-range
     /// parameters reject with `InvalidAmount` before any transfer.
     pub fn create_challenge(
         env: Env,
@@ -567,7 +580,8 @@ impl ProofOrPay {
         stake: i128,
         fee: i128,
         duration_secs: u64,
-        vote_window_secs: u64,
+        commit_window_secs: u64,
+        reveal_window_secs: u64,
         accept_window_secs: u64,
         objection_window_secs: u64,
     ) -> Result<u64, Error> {
@@ -588,8 +602,10 @@ impl ProofOrPay {
             || accept_window_secs > MAX_ACCEPT_WINDOW_SECS
             || objection_window_secs < MIN_OBJECTION_WINDOW_SECS
             || objection_window_secs > MAX_OBJECTION_WINDOW_SECS
-            || vote_window_secs < MIN_VOTE_WINDOW_SECS
-            || vote_window_secs > MAX_VOTE_WINDOW_SECS
+            || commit_window_secs < MIN_COMMIT_WINDOW_SECS
+            || commit_window_secs > MAX_COMMIT_WINDOW_SECS
+            || reveal_window_secs < MIN_REVEAL_WINDOW_SECS
+            || reveal_window_secs > MAX_REVEAL_WINDOW_SECS
         {
             return Err(Error::InvalidAmount);
         }
@@ -621,8 +637,10 @@ impl ProofOrPay {
             accept_deadline: env.ledger().timestamp() + accept_window_secs,
             objection_window_secs,
             proof_at: 0,
-            vote_window_secs,
-            vote_deadline: 0,
+            commit_window_secs,
+            reveal_window_secs,
+            commit_deadline: 0,
+            reveal_deadline: 0,
             code: issue_code(&env),
             status: STATUS_PENDING_ACCEPTANCE,
             proof_hash: BytesN::from_array(&env, &[0u8; 32]),
@@ -766,7 +784,8 @@ impl ProofOrPay {
         ch.objection_fee = ch.fee;
         ch.jury = jury.clone();
         ch.status = STATUS_JURY_ASSIGNED;
-        ch.vote_deadline = env.ledger().timestamp() + ch.vote_window_secs;
+        ch.commit_deadline = env.ledger().timestamp() + ch.commit_window_secs;
+        ch.reveal_deadline = ch.commit_deadline + ch.reveal_window_secs;
         save_challenge(&env, &ch);
         env.events()
             .publish((symbol_short!("objected"), challenge_id), jury.clone());
@@ -775,7 +794,7 @@ impl ProofOrPay {
 
     /// Blind vote, phase 1: commit
     /// sha256(vote_byte || salt || verifier_xdr || challenge_id_be64)
-    /// (see `vote_commit_hash`). Must land by the vote deadline.
+    /// (see `vote_commit_hash`). Must land by the commit deadline.
     pub fn commit_vote(
         env: Env,
         verifier: Address,
@@ -787,7 +806,7 @@ impl ProofOrPay {
         if ch.status != STATUS_JURY_ASSIGNED {
             return Err(Error::WrongStatus);
         }
-        if env.ledger().timestamp() > ch.vote_deadline {
+        if env.ledger().timestamp() > ch.commit_deadline {
             return Err(Error::DeadlinePassed);
         }
         if !ch.jury.contains(&verifier) {
@@ -808,11 +827,14 @@ impl ProofOrPay {
         Ok(())
     }
 
-    /// Blind vote, phase 2: reveal, by the vote deadline. The hash is
+    /// Blind vote, phase 2: reveal, by the reveal deadline. Reveal
+    /// only opens once every juror has committed or the commit
+    /// deadline has passed (`TooEarly` before that), so nobody can
+    /// see another juror's vote before locking in their own. The hash is
     /// recomputed bound to this juror and challenge, so a commitment
     /// copied from someone else cannot be revealed. When every juror
     /// has revealed, the outcome is decided (majority), final, and
-    /// immediately settleable; otherwise `settle` after the vote
+    /// immediately settleable; otherwise `settle` after the reveal
     /// deadline decides by the revealed majority.
     pub fn reveal_vote(
         env: Env,
@@ -826,7 +848,7 @@ impl ProofOrPay {
         if ch.status != STATUS_JURY_ASSIGNED {
             return Err(Error::WrongStatus);
         }
-        if env.ledger().timestamp() > ch.vote_deadline {
+        if env.ledger().timestamp() > ch.reveal_deadline {
             return Err(Error::DeadlinePassed);
         }
         if !ch.jury.contains(&verifier) {
@@ -837,6 +859,13 @@ impl ProofOrPay {
             .persistent()
             .get(&DataKey::Commits(challenge_id))
             .unwrap_or(Map::new(&env));
+        // Blindness gate: reveal opens only when every juror has
+        // committed or the commit deadline has passed.
+        if commits.len() < ch.jury.len()
+            && env.ledger().timestamp() <= ch.commit_deadline
+        {
+            return Err(Error::TooEarly);
+        }
         let committed = commits
             .get(verifier.clone())
             .ok_or(Error::NoCommit)?;
@@ -885,7 +914,7 @@ impl ProofOrPay {
     ///   passes by default, stake + fee deposit refunded, no jury.
     /// - Accepted but no proof by the deadline: stake pays the
     ///   beneficiary, fee deposit refunded. Automatic, no chasing.
-    /// - Jury assigned and vote deadline passed with some votes still
+    /// - Jury assigned and reveal deadline passed with some votes still
     ///   missing: the revealed majority decides (tie = fail);
     ///   majority jurors split the loser's fee deposit + slashes;
     ///   minority / non-committing / unrevealed jurors are slashed
@@ -955,7 +984,7 @@ impl ProofOrPay {
         }
 
         if ch.status == STATUS_JURY_ASSIGNED {
-            if now <= ch.vote_deadline {
+            if now <= ch.reveal_deadline {
                 return Err(Error::TooEarly);
             }
             let reveals: Map<Address, bool> = env

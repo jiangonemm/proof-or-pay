@@ -19,8 +19,8 @@ npm run preview    # serve the built site
 Edit `src/config.ts`:
 
 - `CONTRACT_ID` — currently
-  `CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU`
-  ([explorer](https://stellar.expert/explorer/testnet/contract/CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU));
+  `CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG`
+  ([explorer](https://stellar.expert/explorer/testnet/contract/CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG));
   paste the deployed Soroban contract id (56 chars, starts with `C`) after a redeploy.
   The code always reads it from `src/config.ts`; until a real id is set there the UI runs
   in a clearly-labelled **local simulation mode**: full flow + demo data, `◇` log entries,
@@ -47,7 +47,7 @@ Soroban calls automatically, and every write then shows its hash linked to
    the transaction log, never into a toast). Accounts + `poolId` persist in
    `localStorage` (`proof-or-pay-v3`); "Reset demo" wipes them and the next Start demo
    generates fresh accounts and a fresh pool. Testnet only — never fund these keys for real.
-2. **Create challenge** — goal, commitment stake (> 0), jury-fee deposit (**minimum 1 XLM, at most the stake and at most 10,000 XLM**, refunded unless a jury convenes and you lose), duration (≤ 365 days), friend/beneficiary address. Calls `create_challenge(..., vote_window_secs=600, accept_window_secs=86400, objection_window_secs=600)` (accept window capped at 30 days; objection/vote windows each 60s–7d, demo objection 600s). Then the friend must `accept_challenge` (same device button, or invite link `#invite=...` carrying the testnet demo friend identity + proof photo in the fragment) or `decline_challenge` for a full refund. Invite links are payload **v3** and embed the contract id; a link whose contract does not match the current contract (including any pre-v3 link) is refused before import with an expired/invalid-link message.
+2. **Create challenge** — goal, commitment stake (> 0), jury-fee deposit (**minimum 1 XLM, at most the stake and at most 10,000 XLM**, refunded unless a jury convenes and you lose), duration (≤ 365 days), friend/beneficiary address. Calls `create_challenge(..., commit_window_secs=300, reveal_window_secs=300, accept_window_secs=86400, objection_window_secs=600)` (accept window capped at 30 days; objection/commit/reveal windows each 60s–7d, demo objection 600s, demo commit/reveal 300s each). Then the friend must `accept_challenge` (same device button, or invite link `#invite=...` carrying the testnet demo friend identity + proof photo in the fragment) or `decline_challenge` for a full refund. Invite links are payload **v3** and embed the contract id; a link whose contract does not match the current contract (including any pre-v3 link) is refused before import with an expired/invalid-link message.
 3. **Submit proof** — upload a proof photo showing the code (downscaled JPEG in
    localStorage; or generate a demo proof card; or paste a link) plus caption with the
    code; anchors `sha256(photo)` via `submit_proof` with URI `pop-photo://sha256/<hash>`.
@@ -62,15 +62,15 @@ Soroban calls automatically, and every write then shows its hash linked to
    `sha256(vote_byte || salt || verifier_address_xdr || challenge_id_be64)` goes on-chain
    (`new Address(addr).toScVal().toXDR()`, challenge id as 8-byte big-endian); the salt
    stays in this browser. "Demo autopilot" commits the remaining jurors.
-6. **Reveal → final verdict → settle immediately** — reveal any time after your own commit and before the vote deadline (the UI does not gate reveal on all jurors committing: if one juror never commits, timely voters must still be able to reveal or they would be slashed as unrevealed); majority of the drawn
+6. **Reveal → final verdict → settle immediately** — deadlines are split: `commit_deadline = jury assignment + commit_window_secs` (demo 300s), `reveal_deadline = commit_deadline + reveal_window_secs` (demo 300s). Reveal is locked on-chain (`TooEarly`) until all 3 jurors have committed or the commit deadline passes — blindness is enforced by the contract, so nobody can read another juror's vote before locking in their own; a juror who never commits only delays reveal until the commit deadline and is slashed as a non-voter at settlement, so timely voters are never trapped. Once reveal opens, reveal by the reveal deadline; majority of the drawn
    jury decides (2 of 3). That single 3-juror round is final (finality
    tradeoff: no appeal can overturn a wrong or unlucky verdict — the price
    of fast settlement for small, friend-watched stakes), so once `DECIDED`
    the Settle button is available right away, with no waiting window. It
    shows the money flow (stake back or to beneficiary; loser's deposit only to majority jurors, winner's deposit refunded).
    Reputation starts at 0, +1 with the majority, −2 against it.
-   If the vote deadline passes with votes unrevealed, a Settle button appears and settles
-   on the revealed votes.
+   If the reveal deadline passes with votes unrevealed, a Settle button appears and settles
+   on the revealed votes (before that, with votes outstanding, settle reverts `TooEarly`).
 7. **⏰ Timeout payout demo** — creates a 15-second challenge; submit nothing, watch it expire,
    settle, and the stake pays the beneficiary (`ExpiredPaid`). The "challenge live" toast
    only appears if creation actually succeeded.
@@ -88,7 +88,7 @@ outside `#app`, so re-rendering never wipes a toast.
   + `scValToNative`. Typed wrappers in `chain.*` match the contract interface exactly
   (`register_verifier(verifier, pool_id, stake, kind)`,
   `create_challenge(challenger, beneficiary, pool_id, goal, stake, fee, duration_secs,
-  vote_window_secs, accept_window_secs, objection_window_secs)`, `accept_challenge`, `decline_challenge`, `submit_proof`, `object_to_proof`, `commit_vote`,
+  commit_window_secs, reveal_window_secs, accept_window_secs, objection_window_secs)`, `accept_challenge`, `decline_challenge`, `submit_proof`, `object_to_proof`, `commit_vote`,
   `reveal_vote`, `settle`, `get_challenge`, `get_verifiers(pool_id)`,
   `get_verifier(pool_id, addr)`).
   Args: `Address.fromString().toScVal()`, `nativeToScVal(BigInt, {type:'i128'})` for stroops
@@ -98,7 +98,7 @@ outside `#app`, so re-rendering never wipes a toast.
   event delegation. Simulation mode mirrors the same state machine locally so the UI is
   identical in both modes.
 - `src/i18n/` — message catalogs + registry. `en.ts` is the source of truth
-  (524 strings, exports `MessageKey`); `zh.ts` is `Record<MessageKey, string>`
+  (549 strings, exports `MessageKey`); `zh.ts` (549 strings) is `Record<MessageKey, string>`
   so missing translations fail the build; `index.ts` holds the `LOCALES`
   registry, `t(key, params)` with `{name}` interpolation, locale detection
   (saved choice → browser language → English) and persistence
@@ -114,13 +114,18 @@ outside `#app`, so re-rendering never wipes a toast.
 
 - `create_challenge` returns the `u64` challenge id as the tx return value; the frontend then
   calls `get_challenge` to fetch the system-issued `code`, `deadline`, `pool_id`,
-  `vote_window_secs` and `vote_deadline` (seconds since epoch).
+  `commit_window_secs`, `reveal_window_secs`, `commit_deadline` and
+  `reveal_deadline` (seconds since epoch; deadlines are 0 until a jury
+  is assigned, then `commit_deadline = assignment + commit_window_secs`
+  and `reveal_deadline = commit_deadline + reveal_window_secs`).
 - `get_challenge` struct fields as specified; `status` 0–7 (0 pending acceptance, 1 proof/objection window, 2 jury, 3 decided, 4 settled, 5 expired-paid, 6 active, 7 declined), `outcome` 0–2 as specified.
   `DECIDED` (3) is final and immediately settleable.
 - `settle` is callable by anyone (frontend signs with the challenger demo account) and handles
-  the decided case, the expired-no-proof case (`ExpiredPaid`), and the vote-deadline-passed
-  case with unrevealed votes.
-- Vote window 600 s, accept window 86400 s (24 h), objection window 600 s;
+  the decided case (all revealed — settles immediately), the expired-no-proof case (`ExpiredPaid`), and the reveal-deadline-passed
+  case with unrevealed votes; `JURY_ASSIGNED` before the reveal
+  deadline with votes outstanding reverts `TooEarly`, as does
+  `reveal_vote` before all 3 jurors commit / the commit deadline passes.
+- Commit window 300 s, reveal window 300 s, accept window 86400 s (24 h), objection window 600 s;
   deposit minimum 1 XLM, at most the stake and at most 10,000 XLM. Error
   codes 15–17 are retired; all other contract error codes are unchanged.
 

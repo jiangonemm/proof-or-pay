@@ -13,8 +13,10 @@ export const server = new rpc.Server(RPC_URL);
 // Verifier pools are isolated on-chain by pool_id; the demo scripts
 // share pool 1 unless POOL_ID overrides it.
 export const POOL_ID = BigInt(process.env.POOL_ID || "1");
-// Seconds jurors get to commit + reveal after assignment.
-export const VOTE_WINDOW_SECS = 3600;
+// Seconds jurors get to commit after assignment, then to reveal
+// after the commit deadline (reveal opens earlier once all commit).
+export const COMMIT_WINDOW_SECS = 3600;
+export const REVEAL_WINDOW_SECS = 3600;
 
 export const addr = (a) => Address.fromString(a).toScVal();
 export const i128 = (n) => nativeToScVal(BigInt(n), { type: "i128" });

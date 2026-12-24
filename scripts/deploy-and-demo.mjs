@@ -1,5 +1,5 @@
 // Deploy Proof or Pay to Stellar testnet and run the loops on-chain:
-// register jury pool POOL_ID (default 1; 4 humans + 1 AI agent), then
+// register jury pool POOL_ID (default 1; 7 humans + 1 AI agent = 8), then
 //  #1 beneficiary accepts -> proof -> beneficiary objects -> jury
 //     blind-votes 2-1 pass -> settle (objector's deposit pays jury)
 //  #2 accepted, no proof, expires, auto-pays beneficiary
@@ -10,7 +10,7 @@
 import { Address, Operation, nativeToScVal } from "@stellar/stellar-sdk";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import {
-  XLM, NATIVE_TOKEN_ID, POOL_ID, VOTE_WINDOW_SECS, addr, i128, u64, u32, str, bytesN32, bytes,
+  XLM, NATIVE_TOKEN_ID, POOL_ID, COMMIT_WINDOW_SECS, REVEAL_WINDOW_SECS, addr, i128, u64, u32, str, bytesN32, bytes,
   loadOrCreateAccount, sendTx, invoke, readContract, commitHash, newSalt, sha256,
 } from "./lib.mjs";
 
@@ -18,7 +18,7 @@ const ENV = new URL("../.env", import.meta.url).pathname;
 const record = { network: "testnet", poolId: Number(POOL_ID), txs: {} };
 try {
   const prev = JSON.parse(readFileSync(new URL("../deployments/testnet.json", import.meta.url), "utf8"));
-  if (prev.contractId) record.previousContract = { contractId: prev.contractId, note: "superseded: appeal round removed (single 3-juror final verdict); old real case #15 abandoned on this contract", realCase: prev.realCase ?? null };
+  if (prev.contractId) record.previousContract = { contractId: prev.contractId, note: "superseded: split commit/reveal deadlines (reveal locked until all commit or commit deadline); previous real case abandoned on this contract", realCase: prev.realCase ?? null };
 } catch {}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -27,7 +27,7 @@ const challenger = await loadOrCreateAccount(ENV, "CHALLENGER_SECRET");
 const beneficiary = await loadOrCreateAccount(ENV, "BENEFICIARY_SECRET");
 const aiJuror = await loadOrCreateAccount(ENV, "AI_JUROR_SECRET");
 const humans = [];
-for (let i = 1; i <= 4; i++) humans.push(await loadOrCreateAccount(ENV, `JUROR${i}_SECRET`));
+for (let i = 1; i <= 7; i++) humans.push(await loadOrCreateAccount(ENV, `JUROR${i}_SECRET`));
 
 // 1. Upload WASM + create contract instance
 const wasm = readFileSync(new URL("../target/wasm32v1-none/release/proof_or_pay.wasm", import.meta.url));
@@ -67,8 +67,8 @@ for (const p of pool) {
 const goal = "Post an AI video every day for 7 days — day 1 proof";
 const created = await sendTx(challenger, invoke(C, "create_challenge", [
   addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID), str(goal),
-  i128(20n * XLM), i128(2n * XLM), u64(3600), u64(VOTE_WINDOW_SECS),
-  u64(3600), u64(3600),
+  i128(20n * XLM), i128(2n * XLM), u64(3600), u64(COMMIT_WINDOW_SECS),
+  u64(REVEAL_WINDOW_SECS), u64(3600), u64(3600),
 ]), "create challenge #1 (stake 20 + fee deposit 2 XLM)");
 record.txs.acceptChallenge = (await sendTx(beneficiary, invoke(C, "accept_challenge",
   [addr(beneficiary.publicKey()), u64(BigInt(created.value))]),
@@ -91,11 +91,25 @@ console.log("jury:", ch.jury);
 const byAddress = new Map(pool.map((p) => [p.kp.publicKey(), p]));
 const votes = ch.jury.map((a, i) => ({ juror: byAddress.get(a), vote: i < 2, salt: newSalt() }));
 record.txs.commits = [];
-for (const v of votes) {
+for (const [i, v] of votes.entries()) {
   record.txs.commits.push((await sendTx(v.juror.kp, invoke(C, "commit_vote",
     [addr(v.juror.kp.publicKey()), u64(id1),
      bytesN32(commitHash(v.vote, v.salt, v.juror.kp.publicKey(), id1))]),
     `commit ${v.juror.label}`)).hash);
+  if (i === 0) {
+    // Split deadlines: reveal must be blocked (TooEarly) until every
+    // juror has committed or the commit deadline passes.
+    try {
+      await sendTx(v.juror.kp, invoke(C, "reveal_vote",
+        [addr(v.juror.kp.publicKey()), u64(id1), nativeToScVal(v.vote, { type: 'bool' }), bytes(v.salt)]),
+        "early reveal (must be blocked)");
+      throw new Error("early reveal unexpectedly succeeded");
+    } catch (e) {
+      if (!/TooEarly|#18/.test(String(e))) throw e;
+      record.earlyRevealBlocked = "reveal_vote after 1/3 commits rejected TooEarly (#18) in simulation; no tx sent";
+      console.log("✓ early reveal blocked (TooEarly) after 1/3 commits");
+    }
+  }
 }
 record.txs.reveals = [];
 for (const v of votes) {
@@ -115,7 +129,7 @@ writeRecord();
 const created2 = await sendTx(challenger, invoke(C, "create_challenge", [
   addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
   str("Gym at 6am tomorrow"), i128(10n * XLM), i128(1n * XLM), u64(15),
-  u64(VOTE_WINDOW_SECS), u64(3600), u64(3600),
+  u64(COMMIT_WINDOW_SECS), u64(REVEAL_WINDOW_SECS), u64(3600), u64(3600),
 ]), "create challenge #2 (15s after accept, will expire)");
 record.txs.createChallenge2 = created2.hash;
 const id2 = BigInt(created2.value);
@@ -132,7 +146,7 @@ writeRecord();
 const created3 = await sendTx(challenger, invoke(C, "create_challenge", [
   addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
   str("Read 30 pages tonight"), i128(10n * XLM), i128(1n * XLM), u64(3600),
-  u64(VOTE_WINDOW_SECS), u64(3600), u64(75),
+  u64(COMMIT_WINDOW_SECS), u64(REVEAL_WINDOW_SECS), u64(3600), u64(75),
 ]), "create challenge #3 (75s objection window)");
 record.txs.createChallenge3 = created3.hash;
 const id3 = BigInt(created3.value);
@@ -154,7 +168,7 @@ writeRecord();
 const created4 = await sendTx(challenger, invoke(C, "create_challenge", [
   addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID),
   str("No sugar for a week"), i128(10n * XLM), i128(1n * XLM), u64(3600),
-  u64(VOTE_WINDOW_SECS), u64(3600), u64(3600),
+  u64(COMMIT_WINDOW_SECS), u64(REVEAL_WINDOW_SECS), u64(3600), u64(3600),
 ]), "create challenge #4 (will be declined)");
 record.txs.createChallenge4 = created4.hash;
 const id4 = BigInt(created4.value);

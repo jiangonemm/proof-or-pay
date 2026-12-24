@@ -37,14 +37,15 @@ const feeXlm = 10n; // jury-fee deposit, 10% of stake (loser pays)
 const deadlineUtc = Date.UTC(2026, 11, 28, 12, 0, 0) / 1000; // 2026-12-28 21:00 KST proof deadline (Lumi timing: settled before Dec 29 video)
 const durationSecs = BigInt(deadlineUtc - Math.floor(Date.now() / 1000));
 // No appeal: one 3-juror round is the final verdict.
-const voteWindowSecs = 86400n;       // jurors get 24h to commit+reveal
+const commitWindowSecs = 43200n;     // jurors get 12h to commit
+const revealWindowSecs = 43200n;     // then 12h to reveal (opens early once all commit)
 const acceptWindowSecs = 86400n;     // Daisy has 24h to accept
 const objectionWindowSecs = 21600n;  // Daisy has 6h to object, so it can settle Dec 29 before the video
 
 const created = await sendTx(challenger, invoke(CONTRACT_ID, "create_challenge", [
   addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(POOL_ID), str(goal),
   i128(stakeXlm * XLM), i128(feeXlm * XLM), u64(durationSecs),
-  u64(voteWindowSecs), u64(acceptWindowSecs),
+  u64(commitWindowSecs), u64(revealWindowSecs), u64(acceptWindowSecs),
   u64(objectionWindowSecs),
 ]), `create real case (stake ${stakeXlm} + fee deposit ${feeXlm} XLM)`);
 const id = BigInt(created.value);
@@ -69,7 +70,8 @@ record.realCase = {
   durationSecs: Number(durationSecs),
   acceptWindowSecs: Number(acceptWindowSecs),
   objectionWindowSecs: Number(objectionWindowSecs),
-  voteWindowSecs: Number(voteWindowSecs),
+  commitWindowSecs: Number(commitWindowSecs),
+  revealWindowSecs: Number(revealWindowSecs),
   contractId: CONTRACT_ID,
   proofDeadlineNote: "duration runs from Daisy's accept time; sized so prompt acceptance lands the proof deadline at 2026-12-28 21:00 KST, 6h objection window, settleable Dec 29 for the video; goal (submit before Dec 30) unchanged",
   createdAtUtc: new Date().toISOString(),
