@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
   INCLUSION_FEE_BIDS, inclusionFeeBid, inviteMatchesContract, isBadSequenceError, isInsufficientFeeError, pendingCreateRecoveryState,
-  proofDeadlineMissed,
+  isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofDeadlineMissed, proofPhotoTooSmall,
   sanitizeInvite, setVoteSelection, settlementKind,
 } from '../src/logic.ts';
 
@@ -160,4 +160,24 @@ test('proof deadline: a proof still on its way is not called missed when the pag
   for (const status of [0, 1, 2, 3, 4, 5, 7]) {
     assert.equal(proofDeadlineMissed(status, deadline + 1_000, deadline, false), false);
   }
+});
+
+test('deadline error: the contract\'s DeadlinePassed (#8) is recognised, so the page does not say "safe to retry"', () => {
+  // what the SDK reports when the ledger refuses a late proof, vote or accept
+  assert.equal(isDeadlinePassedError('InvokeError: submit_proof was not submitted: Error: HostError: Error(Contract, #8)'), true);
+  assert.equal(isDeadlinePassedError(new Error('HostError: Error(Contract, #8)\nEvent log...')), true);
+  assert.equal(isDeadlinePassedError('DeadlinePassed'), true);
+  // other contract errors are not deadlines (#18 TooEarly, #80 would be a different code)
+  assert.equal(isDeadlinePassedError('HostError: Error(Contract, #18)'), false);
+  assert.equal(isDeadlinePassedError('HostError: Error(Contract, #80)'), false);
+  assert.equal(isDeadlinePassedError('tx_insufficient_fee'), false);
+});
+
+test('proof photo: an image too small to show anything is refused before it is anchored', () => {
+  assert.equal(proofPhotoTooSmall(1, 1), true);
+  assert.equal(proofPhotoTooSmall(4000, 60), true); // a sliver
+  assert.equal(proofPhotoTooSmall(MIN_PROOF_PHOTO_PX, MIN_PROOF_PHOTO_PX), false);
+  assert.equal(proofPhotoTooSmall(640, 480), false); // the demo proof card
+  assert.equal(proofPhotoTooSmall(3024, 4032), false); // a phone photo
+  assert.equal(proofPhotoTooSmall(NaN, 480), true);
 });
