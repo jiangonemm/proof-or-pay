@@ -74,8 +74,8 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
   contract: the builder staked 100 testnet XLM + 10 XLM jury-fee deposit on "Submit Proof or Pay
   to Stellar Hacks before Dec 30 — or pay my friend";
   beneficiary is Daisy (demo identity) via the private invite link.
-  Accept window 24h; proof duration runs from acceptance and is sized so
-  prompt acceptance lands the proof deadline at **2026-12-28 21:00 KST**;
+  Accept window 24h; proof duration runs from acceptance.
+  Daisy accepted on 2026-12-24 22:58 KST ([accept](https://stellar.expert/explorer/testnet/tx/40bafaf398fca74874237d0fe47da1cc877587cdff5d23e092dfabc1b2f0e539)), so the proof deadline is **2026-12-29 02:11 KST** (2026-12-28T17:11:28Z);
   objection window 6h, then — if a jury is convened — 12h to commit and
   12h to reveal (reveal opens as soon as all three jurors have
   committed, so a prompt jury still settles on Dec 29 for the video,

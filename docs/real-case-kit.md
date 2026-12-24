@@ -14,8 +14,7 @@ Beneficiary is Daisy (demo friend identity) via the private invite link
 (carries the demo friend secret — never publish it; invite payload v3
 embeds the contract id, so links minted for another contract are refused
 as expired/invalid). Accept window 24h; proof duration runs from
-Daisy's acceptance and is sized so prompt acceptance lands the proof
-deadline at **2026-12-28 21:00 KST**; objection window 6h, then — if a
+Daisy's acceptance on 2026-12-24 22:58 KST (accept tx `40bafaf3…e539`), so the proof deadline is **2026-12-29 02:11 KST** (2026-12-28T17:11:28Z); submit proof by Dec 28 evening to leave the full 6h objection window; objection window 6h, then — if a
 jury is convened — commit window 12h and reveal window 12h
 (`commit_deadline = assignment + 12h`, `reveal_deadline =
 commit_deadline + 12h`; reveal is locked until all 3 jurors commit or
@@ -42,8 +41,7 @@ abandoned, do not count, and their invite links are expired.
 - Flow: JIANG creates the challenge naming Daisy as the friend →
   sends her the invite link → Daisy accepts within 24h → JIANG submits
   proof photo (DoraHacks submission screenshot with the system-issued
-  code) by the proof deadline (target 2026-12-28 21:00 KST, duration
-  from accept) → Daisy does not object within 6h (default pass), or
+  code) by the proof deadline (deadline 2026-12-29 02:11 KST; submit by Dec 28 evening) → Daisy does not object within 6h (default pass), or
   objects and the 3-juror jury commits within 12h and reveals within
   the following 12h (reveal opens as soon as all three have committed)
   → settle on Dec 29 for the video. If no proof: stake pays Daisy

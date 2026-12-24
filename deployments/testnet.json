@@ -145,7 +145,7 @@
     "beneficiary": "GDHX3PGQNXZGZWFUT7ELQHB3A2SER4CVEW7CIFTSUIK5SQOPILYUESV4",
     "beneficiaryLabel": "Daisy (demo friend identity)",
     "code": "T29U",
-    "status": "pending-acceptance",
+    "status": "accepted",
     "createTx": "c4d8c30404bb9fc1a194c1410f24de0cfed2ec6b4acfb38c81172635f2611814",
     "durationSecs": 357189,
     "acceptWindowSecs": 86400,
@@ -153,7 +153,10 @@
     "commitWindowSecs": 43200,
     "revealWindowSecs": 43200,
     "contractId": "CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG",
-    "proofDeadlineNote": "duration runs from Daisy's accept time; sized so prompt acceptance lands the proof deadline at 2026-12-28 21:00 KST, 6h objection window, settleable Dec 29 for the video; goal (submit before Dec 30) unchanged",
-    "createdAtUtc": "2026-12-24T08:46:55.213Z"
+    "proofDeadlineNote": "Daisy accepted 2026-12-24T13:58:19Z; durationSecs 357189 puts the proof deadline at 2026-12-28T17:11:28Z (2026-12-29 02:11 KST), not Dec 28 21:00 KST. Submit proof by Dec 28 evening to leave the full 6h objection window so settlement can be recorded Dec 29; goal (submit before Dec 30) unchanged",
+    "createdAtUtc": "2026-12-24T08:46:55.213Z",
+    "acceptTx": "40bafaf398fca74874237d0fe47da1cc877587cdff5d23e092dfabc1b2f0e539",
+    "acceptedAtUtc": "2026-12-24T13:58:19Z",
+    "proofDeadlineUtc": "2026-12-28T17:11:28Z"
   }
 }
