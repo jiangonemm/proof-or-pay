@@ -209,7 +209,7 @@ so a third language is a data change, not a code change:
   挑战者 / 朋友 / 陪审员 / 押金 / 证明 / 反对 / 开庭 / 结算.
 
 Frontend state is contract-bound: demo state persists under localStorage
-key `proof-or-pay-v3`, and invite links are payload v3 embedding the
+key `proof-or-pay-v4`, and invite links are payload v3 embedding the
 contract id. An invite whose embedded contract does not match the current
 contract (including any pre-v3 link with no contract field) is refused
 before any identity/challenge import, with an expired/invalid-link
@@ -341,11 +341,11 @@ oversights we are unaware of:
 7. **Juror economics are measured on testnet only.** Majority-juror
    net per dispute = `(loser's fee deposit + 5% slashes) / majority
    jurors − own network fees`. Measured `fee_charged` on testnet
-   deployment transactions: commit 0.0015–0.0030 XLM, reveal 0.0011–0.0026 XLM,
+   deployment transactions: commit 0.0012–0.0024 XLM, reveal 0.0009–0.0021 XLM,
    against a share of at least 1/3 XLM at the 1 XLM minimum deposit
    (unanimous jury; a 2–1 majority shares 1/2 XLM each). The inclusion fee
-   rises under congestion (one create on the superseded contract was
-   charged 30.4 XLM), and mainnet costs are not measured. Undisputed
+   rises under congestion (on 2026-12-22 at least thirteen transactions to earlier
+   contracts were charged 1.6–30.4 XLM each), and mainnet costs are not measured. Undisputed
    proofs, the normal path, cost no jury fee at all. See README, "What
    a challenge costs".
 8. **Parameter validation is capped, not complete.** Enforced: `fee` between

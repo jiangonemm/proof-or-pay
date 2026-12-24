@@ -268,15 +268,18 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
   - Challenger network cost, undisputed = create + proof + settle.
   - Measured `fee_charged` on testnet deployment transactions (hashes
     recorded in `deployments/testnet.json`): create
-    0.013 XLM, accept 0.0004, proof 0.0013, object 0.0029, commit
-    0.0015–0.0030, reveal 0.0011–0.0026, settle 0.0008–0.0020. So a
-    juror's two transactions cost about 0.003–0.006 XLM against a share
+    0.011 XLM, accept 0.0004, proof 0.0011–0.0012, object 0.0026, commit
+    0.0012–0.0024, reveal 0.0009–0.0021, settle 0.0008–0.0020. So a
+    juror's two transactions cost about 0.002–0.005 XLM against a share
     of at least `1 XLM / 3` (a unanimous jury splits the minimum
     deposit three ways; a 2–1 majority splits it two ways).
   - The inclusion fee is the variable part: it rises when the network
-    is congested. One transaction on the superseded contract (its
-    real-case create) was charged 30.4 XLM, and the frontend bids up to
-    2 XLM per transaction when a ledger is full. Economics on mainnet,
+    is congested. On 2026-12-22, at least thirteen transactions sent from the
+    builder's account to earlier contracts were charged between 1.6 and
+    30.4 XLM each (the highest, a `create_challenge`, is
+    [`890386f5…`](https://stellar.expert/explorer/testnet/tx/890386f577e72b50f31de0678020e067b2fa239947b25ef9c27edea2e33174db)),
+    and the frontend bids up to 2 XLM per transaction when a ledger is
+    full. Economics on mainnet,
     and under sustained congestion, are not measured.
 - **Finality tradeoff (honest).** There is no appeal: one 3-juror round
   decides, `DECIDED` is immediately settleable, and a wrong or unlucky
