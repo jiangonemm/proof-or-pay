@@ -49,7 +49,9 @@ abandoned, do not count, and their invite links are expired.
 - To execute, JIANG confirms: stake amount (XLM), fee deposit, and
   whether Daisy uses the demo invite identity or her own address.
 
-## Case 2 — 20 real people, one promise each
+## Case 2 — 6 real people, one promise each
+
+Participants: JIANG, Daisy, Michael, Tom, Miki, Jerry. Jurors remain the simulated seed pool — no real-person jury pool yet.
 
 Invite message (Chinese, copy-paste):
 
@@ -71,26 +73,12 @@ Invite message (English):
 
 | # | Person (nickname) | Promise | Stake (XLM) | Friend accepted? | Proof submitted? | Objected? | Outcome | Challenge ID | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| 1 | | | | | | | | | |
-| 2 | | | | | | | | | |
-| 3 | | | | | | | | | |
-| 4 | | | | | | | | | |
-| 5 | | | | | | | | | |
-| 6 | | | | | | | | | |
-| 7 | | | | | | | | | |
-| 8 | | | | | | | | | |
-| 9 | | | | | | | | | |
-| 10 | | | | | | | | | |
-| 11 | | | | | | | | | |
-| 12 | | | | | | | | | |
-| 13 | | | | | | | | | |
-| 14 | | | | | | | | | |
-| 15 | | | | | | | | | |
-| 16 | | | | | | | | | |
-| 17 | | | | | | | | | |
-| 18 | | | | | | | | | |
-| 19 | | | | | | | | | |
-| 20 | | | | | | | | | |
+| 1 | JIANG | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet |
+| 2 | Daisy | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet |
+| 3 | Michael | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet |
+| 4 | Tom | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet |
+| 5 | Miki | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet |
+| 6 | Jerry | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet | not run yet |
 
 Rules: real promises only, no fake proofs; record objections honestly;
 screenshots only with the person's permission.
