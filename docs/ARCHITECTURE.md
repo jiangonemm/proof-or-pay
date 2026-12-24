@@ -28,7 +28,7 @@ git tag `v1-jury-always`.)
 
 Design choices that define the product:
 
-- **No platform judge, no AI pre-screen.** The platform only issues the daily
+- **No platform judge, no AI pre-screen.** The platform only issues the per-challenge
   code, anchors the proof hash, draws the jury, and settles by vote.
 - **Jurors bring their own tech.** Humans and AI agents sit in the same
   verifier pool through the same entry point (`register_verifier` + bond;
@@ -147,14 +147,14 @@ is final and immediately settleable (see the finality tradeoff in §6).
 | Scripts | Node ESM (`scripts/`), `@stellar/stellar-sdk ^17.5.0`: `deploy-and-demo.mjs` (deploy + run on-chain loops), `ai-juror.mjs` (SENTINEL-7 agent juror), `ai-juror-demo.mjs` (challenge #3 driver), `lib.mjs` (shared tx helpers) |
 | Hosting | GitHub Pages from `gh-pages` branch (built `frontend/dist`); frontend changes need a rebuild + push of that branch, no auto-deploy |
 | Backend / database | **None, by architecture decision.** No server and no database are planned. Contract storage on-chain is the single source of truth (challenges, pools, votes, bonds); the browser keeps only demo keys + local UI state (localStorage) and talks to Stellar RPC directly |
-| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (23 tests, §7) + frontend tests `frontend/test/logic.test.mjs` (7 logic tests) and `frontend/test/i18n.test.mjs` (catalog parity), `npm test` |
+| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (23 tests, §7) + frontend tests `frontend/test/logic.test.mjs` (14 logic tests) and `frontend/test/i18n.test.mjs` (catalog parity), `npm test` |
 
 ### Internationalization (frontend)
 
 The UI is fully localized — **English and Simplified Chinese** today, built
 so a third language is a data change, not a code change:
 
-- `frontend/src/i18n/en.ts` — source-of-truth catalog (524 strings) and the
+- `frontend/src/i18n/en.ts` — source-of-truth catalog (544 strings) and the
   `MessageKey` type. `frontend/src/i18n/zh.ts` is typed
   `Record<MessageKey, string>`, so a missing or misspelled translation is a
   **compile error**, not a runtime blank.
@@ -379,7 +379,7 @@ Not covered by unit tests (reviewers: gaps to note): top-up bonding,
 draw-weight distribution.
 
 Frontend logic tests (`cd frontend && npm test`, pure helpers in
-`frontend/src/logic.ts`, 7 tests + i18n parity): settled-FAIL display with zero locally-known
+`frontend/src/logic.ts`, 14 tests + i18n parity): settled-FAIL display with zero locally-known
 votes (never rendered as a no-votes refund), invite secret export guard
 (only the beneficiary friend account's demo secret may enter a link;
 challenger/juror secrets never export, other cases get a secret-free

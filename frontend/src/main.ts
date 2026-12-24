@@ -1134,7 +1134,7 @@ async function submitProof(ch: Challenge): Promise<void> {
     // The photo itself is stored in this browser (and carried in the
     // invite link so the friend sees it on their device); its sha256
     // is anchored on-chain so the photo can't be swapped later.
-    // Production would put the photo in IPFS/object storage.
+    // No backend by decision (see README, Honest scope): the photo stays off-chain.
     const proofHash = await sha256Hex(photo || link);
     const uri = photo ? `pop-photo://sha256/${proofHash}` : link;
     const res = await runIdempotentTx({
