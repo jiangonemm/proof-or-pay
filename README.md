@@ -242,15 +242,17 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
   back and the loser's pays the jury. No objection means no jury and no
   fee. The **network fee** is what Stellar charges per transaction
   (Soroban resource fee + inclusion fee), whoever wins.
-  - Juror net per dispute = `(F + slashes) / majority jurors − own
-    network fees` (one commit + one reveal).
+  - Majority-juror net per dispute = `(F + slashes) / majority jurors
+    − own network fees` (one commit + one reveal); minority and
+    non-revealing jurors are slashed instead.
   - Challenger network cost, undisputed = create + proof + settle.
   - Measured `fee_charged` on the current contract's deployment
     transactions (all linked above, `deployments/testnet.json`): create
     0.013 XLM, accept 0.0004, proof 0.0013, object 0.0029, commit
     0.0015–0.0030, reveal 0.0011–0.0026, settle 0.0008–0.0020. So a
     juror's two transactions cost about 0.003–0.006 XLM against a share
-    of at least `1 XLM / 2`.
+    of at least `1 XLM / 3` (a unanimous jury splits the minimum
+    deposit three ways; a 2–1 majority splits it two ways).
   - The inclusion fee is the variable part: it rises when the network
     is congested. One transaction on the superseded contract (its
     real-case create) was charged 30.4 XLM, and the frontend bids up to

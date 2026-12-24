@@ -311,11 +311,12 @@ oversights we are unaware of:
    with alt accounts — that is precisely what the production design (one
    public pool of bonded strangers + agents, challenger/beneficiary
    excluded from draws) prevents. No organic pool exists yet.
-7. **Juror economics are measured on testnet only.** Juror net per
-   dispute = `(loser's fee deposit + 5% slashes) / majority jurors −
-   own network fees`. Measured `fee_charged` on the current deployment:
-   commit 0.0015–0.0030 XLM, reveal 0.0011–0.0026 XLM, against a share
-   of at least 0.5 XLM at the 1 XLM minimum deposit. The inclusion fee
+7. **Juror economics are measured on testnet only.** Majority-juror
+   net per dispute = `(loser's fee deposit + 5% slashes) / majority
+   jurors − own network fees`. Measured `fee_charged` on the current
+   deployment: commit 0.0015–0.0030 XLM, reveal 0.0011–0.0026 XLM,
+   against a share of at least 1/3 XLM at the 1 XLM minimum deposit
+   (unanimous jury; a 2–1 majority shares 1/2 XLM each). The inclusion fee
    rises under congestion (one create on the superseded contract was
    charged 30.4 XLM), and mainnet costs are not measured. Undisputed
    proofs, the normal path, cost no jury fee at all. See README, "What
