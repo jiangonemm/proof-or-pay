@@ -462,7 +462,7 @@ not this document, is the hash source of truth.
 - **Challenge #4 — declined:** create → decline (full refund).
 - **Real case, live — challenge #5** (code `T29U`): 100 testnet
   XLM + 10 XLM fee deposit, beneficiary Daisy (demo identity); accept
-  window 24h, proof deadline target 2026-12-28 21:00 KST (duration
+  window 24h, proof deadline 2026-12-29 02:11 KST after Daisy's 2026-12-24 acceptance (duration
   runs from acceptance), objection window 6h, commit window 12h,
   reveal window 12h (reveal opens early once all 3 jurors commit, so a
   prompt jury settles Dec 29 for the video; undisputed, it settles
