@@ -48,7 +48,7 @@ to invent them. The difference is the corner of the design space:
 |---|---|---|
 | Case size / frequency | Large, rare disputes | Small, daily proofs |
 | Decision latency | Days–weeks | Hours (one proof a day) |
-| Anti-replay for real-world proof | N/A (documents) | System-issued daily code must appear in proof |
+| Anti-replay for real-world proof | N/A (documents) | System-issued per-challenge code must appear in proof |
 | Who judges | Human jurors | Humans **and AI agents** in one pool, own tech |
 | Fee economics | % of a large dispute | No fee at all when undisputed; loser-pays deposit only on objection |
 | Default path | Court convenes for every case | Friend watches; proof passes by default; jury only on objection |
