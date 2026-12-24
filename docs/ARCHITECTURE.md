@@ -162,7 +162,7 @@ is final and immediately settleable (see the finality tradeoff in §6).
 | Scripts | Node ESM (`scripts/`), `@stellar/stellar-sdk ^17.5.0`: `deploy-and-demo.mjs` (deploy + run on-chain loops), `ai-juror.mjs` (SENTINEL-7 agent juror), `ai-juror-demo.mjs` (challenge #3 driver), `lib.mjs` (shared tx helpers) |
 | Hosting | GitHub Pages from `gh-pages` branch (built `frontend/dist`); frontend changes need a rebuild + push of that branch, no auto-deploy |
 | Backend / database | **None, by architecture decision.** No server and no database are planned. Contract storage on-chain is the single source of truth (challenges, pools, votes, bonds); the browser keeps only demo keys + local UI state (localStorage) and talks to Stellar RPC directly |
-| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (24 tests, §7) + frontend tests `frontend/test/logic.test.mjs` (16 logic tests) and `frontend/test/i18n.test.mjs` (catalog parity), 16 in total, `npm test` |
+| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (24 tests, §7) + frontend tests `frontend/test/logic.test.mjs` (16 logic tests) and `frontend/test/i18n.test.mjs` (catalog parity), 17 in total, `npm test` |
 
 ### Internationalization (frontend)
 
