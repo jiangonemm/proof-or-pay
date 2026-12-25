@@ -82,9 +82,10 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
   to Stellar Hacks before Dec 30 — or pay my friend";
   beneficiary is Daisy (demo identity) via the private invite link.
   Recreated 2026-12-25 after the empty-pool guard redeploy; Daisy
-  re-accepts via the new invite link (accept window 24h). Proof
-  duration runs from acceptance, sized so prompt acceptance lands the
-  proof deadline near **2026-12-29 02:11 KST**; proof is submitted on
+  re-accepted on 2026-12-25 11:45 KST
+  ([accept](https://stellar.expert/explorer/testnet/tx/dbad7b186aeac2ac2b742723e104606d75256747e2ad32488879b311c5daec30)).
+  Proof duration runs from acceptance, so the proof deadline is
+  **2026-12-29 02:16 KST** (2026-12-28T17:16:23Z); proof is submitted on
   the evening of Dec 28 KST so the full 6h objection window runs and
   it can settle Dec 29 for the video (if a jury is convened: 12h to
   commit, then 12h to reveal, reveal opening as soon as all three
