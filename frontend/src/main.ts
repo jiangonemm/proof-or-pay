@@ -1,7 +1,7 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
 import {
-  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, decodeInviteText, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed, revealIsOpen, commitIsOpen, isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofPhotoTooSmall,
+  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, decodeInviteText, shortInvitePayload, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed, revealIsOpen, commitIsOpen, isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofPhotoTooSmall,
 } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
@@ -249,7 +249,7 @@ let toastTimer: number | undefined;
 // "Paste an invite" box: folded until asked for, forced open when a link fails.
 let pasteInviteOpen = false;
 let pasteInviteText = '';
-let inviteProblem: '' | 'missing' | 'unreadable' | 'expired' = '';
+let inviteProblem: '' | 'missing' | 'unreadable' | 'expired' | 'network' = '';
 // Display-only view state (v3 layout): show-more toggles + wallet balance.
 let showAllPool = false;
 let showAllBoard = false;
@@ -1283,11 +1283,16 @@ async function objectToProof(ch: Challenge): Promise<void> {
  * stub and the beneficiary acts with the key already on their device.
  * A tampered challenge can therefore never make this page export the
  * challenger's or a juror's secret (round-4 review A4).
+ * While the friend has yet to accept, the link is the short v4 form: the
+ * long one gets cut by chat apps, and there is no photo to carry yet.
  * Production would use passkeys / real wallets.
  */
 function inviteLink(ch: Challenge): string {
   const beneficiaryAccount = accountByKey(ch.beneficiary);
   const exportSecret = canExportInviteSecret(beneficiaryAccount, ch.beneficiary);
+  if (ch.status === 0 && exportSecret && beneficiaryAccount) {
+    return `${location.origin}${location.pathname}#invite=${shortInvitePayload(CONTRACT_ID, ch.id, beneficiaryAccount.secret)}`;
+  }
   const payload: Record<string, unknown> = {
     // v3 binds the link to this contract: after a redeploy, old links are
     // refused on import instead of pointing at a same-numbered challenge
@@ -1333,6 +1338,23 @@ function showInviteProblem(problem: typeof inviteProblem): void {
 }
 
 /**
+ * A short invite carries no challenge details: read them from chain before
+ * anything is imported. Null when the network does not answer.
+ */
+async function readInvitedChallenge(reader: string, cid: number): Promise<Record<string, unknown> | null> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 1000 * attempt));
+    try {
+      const raw = (await chain.getChallenge(reader, cid)) as Record<string, unknown> | null;
+      if (raw && typeof raw === 'object') return raw;
+    } catch (e) {
+      logTx({ label: `get_challenge(#${cid})`, status: 'err', detail: String(e) });
+    }
+  }
+  return null;
+}
+
+/**
  * Import the friend identity + challenge stub from an invite: the #invite=…
  * this page was opened with, or a message pasted into the paste box.
  */
@@ -1341,7 +1363,7 @@ async function importInvite(source = location.hash): Promise<boolean> {
   try {
     const p = decodeInviteText(source);
     if (!p) throw new Error('no complete invite in the link');
-    const clean = sanitizeInvite(p, CONTRACT_ID);
+    let clean = sanitizeInvite(p, CONTRACT_ID);
     if (!clean) {
       // A link minted for another contract (or a pre-v3 link with no
       // contract at all) is expired, not merely unreadable — say so, and
@@ -1353,7 +1375,22 @@ async function importInvite(source = location.hash): Promise<boolean> {
       }
       throw new Error('malformed invite');
     }
-    // Secret invites (v3): the secret must belong to the named
+    if (p.v === 4) {
+      toast(t('pasteInvite.opening'));
+      const raw = await readInvitedChallenge(Keypair.fromSecret(String(p.secret)).publicKey(), clean.cid);
+      if (!raw) {
+        pasteInviteText = source; // "Open invite" retries without going back to the chat
+        showInviteProblem('network');
+        return false;
+      }
+      // The key is checked against the on-chain friend just below.
+      Object.assign(p, {
+        beneficiary: String(raw.beneficiary), challenger: String(raw.challenger),
+        poolId: String(raw.pool_id), goal: String(raw.goal),
+      });
+      clean = sanitizeInvite(p, CONTRACT_ID) ?? clean;
+    }
+    // Secret invites: the secret must belong to the named
     // beneficiary. Secret-free watch links name the beneficiary address;
     // that party acts with a key already on their device.
     let beneficiary = '';
@@ -1456,6 +1493,7 @@ function pasteInviteHtml(): string {
   }
   const problem = inviteProblem === 'missing' ? t('pasteInvite.missing')
     : inviteProblem === 'unreadable' ? t('pasteInvite.unreadable')
+    : inviteProblem === 'network' ? t('pasteInvite.network')
     : inviteProblem === 'expired' ? t('invite.expiredToast') : '';
   return `<div class="card paste-invite" id="paste-invite">
     ${problem ? `<p class="paste-problem" role="alert">${problem}</p>` : ''}
@@ -2270,7 +2308,7 @@ function inviteHtml(ch: Challenge): string {
   const pitch = ch.status === 0 ? t('invite.pitchNew') : t('invite.pitchUpdated');
   return `<div class="invite-box" style="margin-top:14px">
     <p class="hint">${pitch} ${canExportInviteSecret(accountByKey(ch.beneficiary), ch.beneficiary)
-      ? t('invite.demoKeys') : t('invite.noKeys')}</p>
+      ? t(ch.status === 0 ? 'invite.demoKeysShort' : 'invite.demoKeys') : t('invite.noKeys')}</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
       <button class="btn small lime" data-action="copy-invite">${ch.status === 0 ? t('invite.copyNew') : t('invite.copyUpdated')}</button>
       <input readonly value="${esc(link)}" style="flex:1;min-width:220px;font-size:.72rem" onclick="this.select()" />
@@ -2391,6 +2429,8 @@ function activeChallengeHtml(): string {
     const votableHere = ch.jury.some((k) => accountByKey(k) && (!ch.votes[k]?.commitHash || ch.votes[k]?.pending));
     const revealableHere = ch.jury.some((k) => ch.votes[k]?.saltHex && !ch.votes[k]?.pending && !ch.votes[k]?.revealed);
     const majorityNeeded = Math.floor(jurySize / 2) + 1;
+    // A friend who joined by the short link holds no demo juror keys.
+    const jurorsHere = ch.jury.some((k) => accountByKey(k));
     // This identity's own uncommitted pick (null = not picked yet).
     const pendingVote = getVoteSelection(pendingVotes, ch.id, acting);
     actionHtml = `
@@ -2403,6 +2443,7 @@ function activeChallengeHtml(): string {
         <div class="verdict fail">${t('jury.deadlinePassed')}</div>
         <p class="sub">${t('jury.deadlinePassedSub', { revealed, total: jurySize })}</p>
         <button class="btn coral big" data-action="settle" ${busy ? 'disabled' : ''}>${busy === 'settle' ? `<span class="spin">◌</span> ${t('common.settling')}` : t('jury.settleRevealed')}</button>`
+      : !jurorsHere ? `<p class="sub">${t('jury.elsewhere')}</p>`
       : state.role === 'juror' ? `
         <label for="actingJuror">${t('jury.votingAs')}</label>
         <select id="actingJuror" data-field="actingJuror">

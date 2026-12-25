@@ -301,6 +301,7 @@ export const en = {
   'invite.pitchNew': '<b>Invite your friend:</b> send this link — they open it on any device, no wallet, no signup, and can accept / decline / object.',
   'invite.pitchUpdated': '<b>Friend on another device? Send them this updated link now.</b> The first link was made before your proof existed, so they can’t see it until they open this one.',
   'invite.demoKeys': 'Demo identity: the link carries testnet demo keys for the friend account and the demo jury; anyone holding it can act as your friend, so send it only to them.',
+  'invite.demoKeysShort': 'Demo identity: the link carries the testnet demo key for the friend account; anyone holding it can act as your friend, so send it only to them.',
   'invite.noKeys': 'This link carries no secret keys — your friend acts with the key already on their device.',
   'invite.copyNew': '📋 Copy invite link',
   'invite.copyUpdated': '📋 Copy updated link',
@@ -318,6 +319,7 @@ export const en = {
   'pasteInvite.close': 'Close',
   'pasteInvite.missing': 'There’s no invite link in that text. Copy the whole message, from https:// to the very end.',
   'pasteInvite.unreadable': 'This invite link arrived incomplete — some chat apps cut long links when you tap them. Copy the whole message in the chat and paste it here.',
+  'pasteInvite.network': 'Couldn’t load this challenge from the Stellar testnet. Check your connection, then tap “Open invite” to try again.',
   // --- jury / voting (status 2) ---
   'jury.title': 'The jury · 3 jurors, final verdict',
   'jury.commitDeadline': '⏳ Commit phase: <span class="countdown {urgent}" data-countdown="{deadline}">{left}</span> to lock votes. Reveal opens when all 3 commit or this passes — nobody sees a vote before locking their own.',
@@ -346,6 +348,7 @@ export const en = {
   'jury.revealLockedBtn': '🔒 Reveal locked — waiting for all commits',
   'jury.revealedCount': 'Vote revealed. {revealed}/{total} revealed.',
   'jury.blindSub': 'Jurors are voting blind — everyone commits first; reveal only opens once all {total} are locked in or the commit deadline passes. Flip to <b>Juror view</b> (top right) to vote as any drawn juror.',
+  'jury.elsewhere': 'The demo jurors vote on the challenger’s device. The result shows up here by itself.',
   'jury.switchView': '⚖️ Switch to Juror view',
   'jury.autoCommit': '🤖 Demo autopilot: commit remaining jurors (simulated humans + rule-based AI)',
   'jury.autoReveal': '🔓 Reveal all (demo)',

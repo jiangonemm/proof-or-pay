@@ -45,7 +45,7 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
    commit/reveal deadlines with the blindness gate, reveal-deadline
    settlement, copied-commit rejection, party exclusion, parameter caps,
    and final immediately-settleable verdicts) and
-   `cd frontend && npm test` (17 logic tests + i18n parity, 18 in total: cross-device verdict display,
+   `cd frontend && npm test` (18 logic tests + i18n parity, 19 in total: cross-device verdict display,
    invite secret export guard, invite sanitization, contract-bound v3 invites,
    concurrent-create idempotency, vote-pick persistence, refresh recovery).
 
@@ -197,7 +197,7 @@ cd frontend && npm install && npm run dev
 The UI ships in **English and 中文** (switch in the header; default follows
 the browser language, choice persists in localStorage). All copy lives in
 typed message catalogs — `frontend/src/i18n/en.ts` (source of truth) and
-`frontend/src/i18n/zh.ts`, 561 strings each — so adding a language is one new
+`frontend/src/i18n/zh.ts`, 564 strings each — so adding a language is one new
 catalog file plus one registry line in `frontend/src/i18n/index.ts`
 (see Architecture §3).
 
@@ -304,8 +304,9 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
   them as-is. Bonds cannot be withdrawn yet (no unbond function) —
   testnet demo bonds only.
 - **Frontend state is contract-bound.** Demo state persists under
-  localStorage key `proof-or-pay-v5`; invite links are payload v3 and embed
-  the contract id. An invite minted for another contract (including any
+  localStorage key `proof-or-pay-v5`; invite links are bound to
+  the contract: the long link (payload v3) embeds its id, the short
+  accept-stage link (v4) its last 8 characters. An invite minted for another contract (including any
   pre-v3 link) is refused with an expired/invalid-link message instead of
   importing a challenge id that means something else on this contract.
 - **Simultaneous creates collide on-chain, then auto-retry.** Challenge
