@@ -13,10 +13,9 @@ handover to Daisy — never publish it.
 Beneficiary is Daisy (demo friend identity) via the private invite link
 (carries the demo friend secret — never publish it; invite payload v3
 embeds the contract id, so links minted for another contract are refused
-as expired/invalid). Daisy re-accepts via the new link within the 24h
-accept window; proof duration runs from her acceptance, sized so
-prompt acceptance lands the proof deadline near **2026-12-29 02:11
-KST**; submit proof by Dec 28 evening KST to leave the full 6h
+as expired/invalid). Daisy re-accepted on 2026-12-25 11:45 KST (accept tx
+`dbad7b18…ec30`); proof duration runs from her acceptance, so the
+proof deadline is **2026-12-29 02:16 KST** (2026-12-28T17:16:23Z); submit proof by Dec 28 evening KST to leave the full 6h
 objection window, then — if a jury is convened — commit window 12h
 and reveal window 12h (`commit_deadline = assignment + 12h`,
 `reveal_deadline = commit_deadline + 12h`; reveal is locked until all
@@ -47,7 +46,7 @@ abandoned, do not count, and their invite links are expired.
 - Flow: JIANG creates the challenge naming Daisy as the friend →
   sends her the invite link → Daisy accepts within 24h → JIANG submits
   proof photo (DoraHacks submission screenshot with the system-issued
-  code) by the proof deadline (deadline near 2026-12-29 02:11 KST from acceptance; submit by Dec 28 evening KST) → Daisy does not object within 6h (default pass), or
+  code) by the proof deadline (deadline 2026-12-29 02:16 KST; submit by Dec 28 evening KST) → Daisy does not object within 6h (default pass), or
   objects and the 3-juror jury commits within 12h and reveals within
   the following 12h (reveal opens as soon as all three have committed)
   → settle on Dec 29 for the video. If no proof: stake pays Daisy
@@ -99,7 +98,7 @@ Invite message (English):
 
 | # | Person (nickname) | Promise | Stake (XLM) | Friend accepted? | Proof submitted? | Objected? | Outcome | Challenge ID | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| 1 | Daisy (watches JIANG) | Submit Proof or Pay to Stellar Hacks before Dec 30 | 100 | pending re-accept | | | | 5 | code `3U6F`, recreated 2026-12-25 |
+| 1 | Daisy (watches JIANG) | Submit Proof or Pay to Stellar Hacks before Dec 30 | 100 | yes (2026-12-25 11:45 KST) | | | | 5 | code `3U6F`, recreated 2026-12-25 |
 | 2 | Michael (watches JIANG) | | | | | | | | not run yet |
 | 3 | Tom (stakes, JIANG watches) | | | | | planned (jury demo) | | | not run yet |
 | — | Miki / Jerry | | | | | | | | backups only |

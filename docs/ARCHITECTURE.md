@@ -168,7 +168,7 @@ is final and immediately settleable (see the finality tradeoff in §6).
 | Scripts | Node ESM (`scripts/`), `@stellar/stellar-sdk ^17.5.0`: `deploy-and-demo.mjs` (deploy + run on-chain loops), `ai-juror.mjs` (SENTINEL-7 agent juror), `ai-juror-demo.mjs` (challenge #3 driver), `lib.mjs` (shared tx helpers) |
 | Hosting | GitHub Pages from `gh-pages` branch (built `frontend/dist`); frontend changes need a rebuild + push of that branch, no auto-deploy |
 | Backend / database | **None, by architecture decision.** No server and no database are planned. Contract storage on-chain is the single source of truth (challenges, pools, votes, bonds); the browser keeps only demo keys + local UI state (localStorage) and talks to Stellar RPC directly |
-| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (24 tests, §7) + frontend tests `frontend/test/logic.test.mjs` (16 logic tests) and `frontend/test/i18n.test.mjs` (catalog parity), 17 in total, `npm test` |
+| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (26 tests, §7) + frontend tests `frontend/test/logic.test.mjs` (16 logic tests) and `frontend/test/i18n.test.mjs` (catalog parity), 17 in total, `npm test` |
 
 ### Internationalization (frontend)
 
@@ -473,9 +473,9 @@ not this document, is the hash source of truth.
   sent, no funds locked (recorded in `deployments/testnet.json`).
 - **Real case, live — challenge #5** (code `3U6F`): 100 testnet
   XLM + 10 XLM fee deposit, beneficiary Daisy (demo identity),
-  recreated 2026-12-25 after the empty-pool redeploy; accept window
-  24h, proof duration runs from acceptance sized so prompt
-  acceptance lands the proof deadline near 2026-12-29 02:11 KST
+  recreated 2026-12-25 after the empty-pool redeploy; Daisy
+  re-accepted 2026-12-25 11:45 KST, so the proof deadline is
+  2026-12-29 02:16 KST
   (proof submitted Dec 28 evening KST), objection window 6h, commit
   window 12h, reveal window 12h (reveal opens early once all 3
   jurors commit, so a prompt jury settles Dec 29 for the video;
