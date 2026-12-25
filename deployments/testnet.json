@@ -2,37 +2,37 @@
   "network": "testnet",
   "poolId": 1,
   "txs": {
-    "uploadWasm": "22289df56d060416f4f0f4703ef7d1371bf3971a7594501960305cf6d64b9efb",
-    "createContract": "db2f2d22c264f8939292b52088bd92de6a3f8b9e7e94f07c1081202c7201eecd",
-    "initialize": "6aca3c7e336b9c204c3ba0e57d0db0e2fdd0ac2e3de0b1c10889a58d83cddd46",
-    "acceptChallenge": "a705a871290daba60d7bdf78c2302845d8b16c74c669f8ab9faba91e4ed622b4",
-    "createChallenge": "475f2dee2d0826acd5172fd809a9573bc80c007749af5261f38fa21c41ca1937",
-    "submitProof": "f679e4a1593084633477b5d3a22dd3ff28c7da8eedc59bad34140ae952c06df1",
-    "objectToProof": "d6a3bd8ce57da84a4a1c0d1b3b148a78cd60e573c545494053098e484ec6686b",
+    "uploadWasm": "807675215e79b562a16747da55ca51a1a9c788f801d6d842a9dd53f8a805071a",
+    "createContract": "c155f73b54f32e097dc9a1e92092f129b71772ea8c20aab0e4331e4c9b25be35",
+    "initialize": "0f7a83672bd9c01b17ba32e3cd224f59c83b48cd054657b51e912101331c9de3",
+    "acceptChallenge": "8f0fb6d22edc50055cd7ebb638cb74f4ac833d4407d6eb77276d436563b47f9b",
+    "createChallenge": "d67070c06c579bf91f8d7d634397415e61d398623c04786a60a6df30750e3abd",
+    "submitProof": "15598b139ed725efbd2a54245de1c8ac177a31895b7b511c5b0f0a9ccc4755a7",
+    "objectToProof": "8a1091d6c3bbb6038a828f9a6cbf18e10240796aa9bf1ed21506c722e128b0b7",
     "commits": [
-      "2cd8ed64b606ba7c72a31a246483761c6e595c1daa809c4a12f5038017b596d7",
-      "64466520c0d1e8c880aac90aa6e583c4409164f5ba256979a15df0ce31eeb727",
-      "ae7a53c8d05871f7cf93097f1a97e1f0ff0357d7b4e674d1fc0f0d58347ed9c8"
+      "3e782396bb88e541caf161e5595052390b0a78743c0f13585b3d83fecc7a141f",
+      "66c02ea55661afc1fd8700e7de2c04cb40a8083de2fd0179875562f647ed978f",
+      "ce92787d8f046fd7294f38f74a7dd793248fed46406ca6f7ffe0f85d7fd3d3d4"
     ],
     "reveals": [
-      "f770b07c2bdfadbc006232d3ca16735e22a8820d345cf2ea3e0cd1418bef6ed0",
-      "afb7371d1d51866571270ec1ccdbc72f4cbf076dc9c694d799d5da5df8fd34b4",
-      "355bfe20b2baa5ec752cb2ecede8557acc4c43b0741f222de82c2242a58c63e2"
+      "44ece2bd04eaf2d8a9a392d34316a9ebdca15447249768129850c755d172f9d7",
+      "1a162c34edc649b5c2e5a7374567a2a5f955b7f44397fb0ef72dd9e7898c8387",
+      "9f826418215e1ab8e7f6ff21dfc956064b63772107e97c9180cb500b4f1c32c9"
     ],
-    "settle": "9607e23763cdd4b02a1ebc2bf56064e608900c07a9f5f612dac89dcbb41cab04",
-    "createChallenge2": "3af45f9e9101d134728ce1f4401e95680e8ef1ad7d57c47066b58458b54ef6c7",
-    "acceptChallenge2": "10a9f7b95747787dbee48e1e04da87e77b77fec8e7e184632c29ca6c82413320",
-    "settleExpired": "7aca6e7673c6e85a67b3b64ef0c7aa99ed92eeb6212b59dd125de0c876e11c6d",
-    "createChallenge3": "d60a0ec586437392b040361803eb96ce0f0e1c0f48fe3b6387489fcca4315d14",
-    "acceptChallenge3": "33f21b073b13e02f74314cce72c736eb6af7e1c2a60e214a282b6f0b294b1eac",
-    "submitProof3": "af92ff25967aabd37a99972e2bd16c28ded0272d4a07fafd7458f79e83102e8c",
-    "settleDefaultPass": "9ddc2f9dc7cbe5b67e10e7686b9b4b409313574d8a2e196921c2b0e338860bb1",
-    "createChallenge4": "948f0d75af054988dbc3e5f27c16dfe1afa3824e7b5afba6e417e2bf551fda4a",
-    "declineChallenge4": "9b7225f6828f19f661491a55bd38b1481c4ddb02a9fca9ec8aadc3086eadfec9"
+    "settle": "1a2fcac737c44a4f11d5c5104fa516643cf90242a49353620ae6cabb8883e483",
+    "createChallenge2": "970973a522b707ed56463ddf28ee36fc68e5fef14c91935b4fb6ef580904fc22",
+    "acceptChallenge2": "7d0d3d907dd20c1f365216c5fa02b0e4b3a4c6e346d830dc04c5ab7b63fa5cb5",
+    "settleExpired": "6e14be5559ac0bc5f937e092454a8568a0a091ff345a8c15edc4e9890324b816",
+    "createChallenge3": "e0fa901aa11e781bfa2cfa56499ded04df20cc0aaf4f08a8d988cc96378ba90e",
+    "acceptChallenge3": "0584c42886eef05f8ddec3d7dfb51c1e0f71d8cc42c9bc1c7658129f129e5e8f",
+    "submitProof3": "85c88541b4f772fe1027d3beed83c24b1ecb31bd55499d9241f99a04e88353f2",
+    "settleDefaultPass": "9d2384203c2a4d90bb0e69c67de86e3197a404e457fd34e3f62bc851edef36b2",
+    "createChallenge4": "9b3863c74a879b6d35c7fee63cdd2f41ad0456ced8bdf69bb7c2c0a1dd179cee",
+    "declineChallenge4": "304910e9f2f3e7e073a028b49f63c8ac9b8026ba516c8f8d23d1150323bac1a4"
   },
   "previousContract": {
-    "contractId": "CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU",
-    "note": "superseded: split commit/reveal deadlines (reveal locked until all commit or commit deadline); previous real case abandoned on this contract",
+    "contractId": "CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG",
+    "note": "superseded: empty/insufficient jury pool now rejected at create/accept (PoolTooSmall); previous real case abandoned on this contract, recreated on the new contract",
     "realCase": {
       "id": 5,
       "goal": "Submit Proof or Pay to Stellar Hacks before Dec 30 — or pay my friend",
@@ -41,86 +41,91 @@
       "challenger": "GCXFC7NKEGKNT3HGBC2FXGUTABK7WRRFKNIUCRAT3PSZVLDMW5QPSBVJ",
       "beneficiary": "GDHX3PGQNXZGZWFUT7ELQHB3A2SER4CVEW7CIFTSUIK5SQOPILYUESV4",
       "beneficiaryLabel": "Daisy (demo friend identity)",
-      "code": "V8NB",
-      "status": "pending-acceptance",
-      "createTx": "5e7efdd83ed65eeb6e4813d4b7a689b4bcc367c9a2e094a1bd1c3269434eb0c0",
-      "durationSecs": 443087,
+      "code": "T29U",
+      "status": "accepted",
+      "createTx": "c4d8c30404bb9fc1a194c1410f24de0cfed2ec6b4acfb38c81172635f2611814",
+      "durationSecs": 357189,
       "acceptWindowSecs": 86400,
       "objectionWindowSecs": 21600,
-      "voteWindowSecs": 86400,
-      "contractId": "CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU",
-      "proofDeadlineNote": "duration runs from Daisy's accept time; sized so prompt acceptance lands the proof deadline at 2026-12-28 21:00 KST, 6h objection window, settleable Dec 29 for the video; goal (submit before Dec 30) unchanged",
-      "createdAtUtc": "2026-12-23T08:55:22.987Z"
+      "commitWindowSecs": 43200,
+      "revealWindowSecs": 43200,
+      "contractId": "CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG",
+      "proofDeadlineNote": "Daisy accepted 2026-12-24T13:58:19Z; durationSecs 357189 puts the proof deadline at 2026-12-28T17:11:28Z (2026-12-29 02:11 KST), not Dec 28 21:00 KST. Submit proof by Dec 28 evening to leave the full 6h objection window so settlement can be recorded Dec 29; goal (submit before Dec 30) unchanged",
+      "createdAtUtc": "2026-12-24T08:46:55.213Z",
+      "acceptTx": "40bafaf398fca74874237d0fe47da1cc877587cdff5d23e092dfabc1b2f0e539",
+      "acceptedAtUtc": "2026-12-24T13:58:19Z",
+      "proofDeadlineUtc": "2026-12-28T17:11:28Z"
     }
   },
-  "contractId": "CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG",
+  "contractId": "CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH",
+  "emptyPoolCreateBlocked": "create_challenge on empty pool 999999 rejected PoolTooSmall (#9) in simulation; no tx sent, no funds locked",
   "pool": [
     {
       "label": "AI juror SENTINEL-7",
       "address": "GCMPNQDHMRBP3IO2NM3FNFRPZL6NOJS2EVXMQFSCYXAMX24BIAICOSR6",
       "kind": 1,
       "bondXlm": 80,
-      "tx": "21bee8e09c9f9f2e8426b349ecc3b240e10c5df2f91badd33b8559ddbdfc04fe"
+      "tx": "35b566d53f195436a8e8996242b967ef1d931ec924e7b7257b3b40b26ae965ce"
     },
     {
       "label": "human juror 1",
       "address": "GCFD6PEEUUW5NRSHUYYIBYZGMPHPOVDVFNEYNHIVBPZVRF3IXRNFRRBT",
       "kind": 0,
       "bondXlm": 20,
-      "tx": "04ca39e7f5c321f03a276b4111115482c46170d70a6b62078b0d3deffd584271"
+      "tx": "b0c9b725c5d5e989e77c203e68f2ad344a639d4b04f27edade4eab48893fcb14"
     },
     {
       "label": "human juror 2",
       "address": "GAHGTGCBSQDJ4VI3YQWPSP2SXFWVBLEWKTL4JYJ6EPD7X26EEM6WJYMU",
       "kind": 0,
       "bondXlm": 20,
-      "tx": "d8425ac462f2e9b3b62681c24c28676de3e949e8a2942a1950af874abd82462c"
+      "tx": "0b4566755e58e327e398738a033defc035e3a2ba9c594af7f2d218693a9dfde2"
     },
     {
       "label": "human juror 3",
       "address": "GAOXN4C6OIOUNPWNTX7QIMFZ5SP2E4UF4DAR2V3VPJXW3LTJHOUBOYNS",
       "kind": 0,
       "bondXlm": 20,
-      "tx": "9a59ce3396de95166479ba5e6b4a45e0cd9c7cf35d2a21fd98aca5c1349a2c35"
+      "tx": "22b65769be64bd098dd86c4ab441a41e6b731d0682400bd8578059750fe8c753"
     },
     {
       "label": "human juror 4",
       "address": "GARJKL3JXBZWZ4SD3YLNU5O3VHDJ2UX6LEHCQZLYBLRGK4RG6II65M4I",
       "kind": 0,
       "bondXlm": 20,
-      "tx": "e030e981d5c44bdabd2a5d6589860af8ceddb7f31a6d5f321c95d1309ab411e2"
+      "tx": "3e7911aff8c7c58708eafd64513a8cfa04e8976b400d6e76c0d4ad74b976791d"
     },
     {
       "label": "human juror 5",
       "address": "GBKAT4TUNC7KBEZ2COPWGQXOOMU7YNA6ZX5LWGLHQMLIS3FIV63GBIKV",
       "kind": 0,
       "bondXlm": 20,
-      "tx": "c4a0bc80bae25f1570eae8e86a1b229afde7a1852410537058c179b4e7f0b94c"
+      "tx": "4fcd32d502035ea744627bd5a7732a74bb01d65666b12a3b5c0bc4ed36945665"
     },
     {
       "label": "human juror 6",
       "address": "GB7453VZMGFDPPPSKO23CY6QADJHA3IOPXQ56U23GUVV637K4XYSYBAC",
       "kind": 0,
       "bondXlm": 20,
-      "tx": "e862e4d15707f231b6b80b3850319c6e1673d8953ed07a33be20df43f84fb030"
+      "tx": "f48b7a5be2c78f7fc3e6c864c4d4b4b008a88a48afaa290b0cbc25c2172e75eb"
     },
     {
       "label": "human juror 7",
       "address": "GBFOZ6Y5QDNZPXZAJQC2EWDFJJOYS27I62TJL7FCFYIV4JYN3ASE6WFN",
       "kind": 0,
       "bondXlm": 20,
-      "tx": "2eb4fa3a5a5c5df92ebd1c09c63b302e80375122a4ffa360d5c69cdf78ef8a91"
+      "tx": "572072b52e522c9051d5e13244007b3a041eb55d9d0acacd55bb8ee4cc176004"
     }
   ],
   "earlyRevealBlocked": "reveal_vote after 1/3 commits rejected TooEarly (#18) in simulation; no tx sent",
   "challenge1": {
     "id": 1,
     "goal": "Post an AI video every day for 7 days — day 1 proof",
-    "code": "MFQQ",
+    "code": "8WXV",
     "jury": [
-      "GARJKL3JXBZWZ4SD3YLNU5O3VHDJ2UX6LEHCQZLYBLRGK4RG6II65M4I",
-      "GCMPNQDHMRBP3IO2NM3FNFRPZL6NOJS2EVXMQFSCYXAMX24BIAICOSR6",
-      "GAOXN4C6OIOUNPWNTX7QIMFZ5SP2E4UF4DAR2V3VPJXW3LTJHOUBOYNS"
+      "GAHGTGCBSQDJ4VI3YQWPSP2SXFWVBLEWKTL4JYJ6EPD7X26EEM6WJYMU",
+      "GAOXN4C6OIOUNPWNTX7QIMFZ5SP2E4UF4DAR2V3VPJXW3LTJHOUBOYNS",
+      "GBFOZ6Y5QDNZPXZAJQC2EWDFJJOYS27I62TJL7FCFYIV4JYN3ASE6WFN"
     ],
     "outcome": 1
   },
@@ -136,6 +141,13 @@
     "id": 4,
     "outcome": "declined-refunded"
   },
+  "ttl": {
+    "extendTx": "ec2bbb551794e168e5bd4a82bcfc334cdd9ece46d30dc4ef49d76f32dca17146",
+    "extendedToLedgers": 500000,
+    "latestLedgerAtExtend": 6428545,
+    "liveUntilLedger": 6928545,
+    "note": "contract instance TTL extended after redeploy; ~5s/ledger on testnet"
+  },
   "realCase": {
     "id": 5,
     "goal": "Submit Proof or Pay to Stellar Hacks before Dec 30 — or pay my friend",
@@ -144,19 +156,16 @@
     "challenger": "GCXFC7NKEGKNT3HGBC2FXGUTABK7WRRFKNIUCRAT3PSZVLDMW5QPSBVJ",
     "beneficiary": "GDHX3PGQNXZGZWFUT7ELQHB3A2SER4CVEW7CIFTSUIK5SQOPILYUESV4",
     "beneficiaryLabel": "Daisy (demo friend identity)",
-    "code": "T29U",
-    "status": "accepted",
-    "createTx": "c4d8c30404bb9fc1a194c1410f24de0cfed2ec6b4acfb38c81172635f2611814",
-    "durationSecs": 357189,
+    "code": "3U6F",
+    "status": "pending-acceptance",
+    "createTx": "806f11b06f6fab9bd0f24308319aa3bcf9308c81ffb9d8aeaea3b68ce3f845b7",
+    "durationSecs": 311469,
     "acceptWindowSecs": 86400,
     "objectionWindowSecs": 21600,
     "commitWindowSecs": 43200,
     "revealWindowSecs": 43200,
-    "contractId": "CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG",
-    "proofDeadlineNote": "Daisy accepted 2026-12-24T13:58:19Z; durationSecs 357189 puts the proof deadline at 2026-12-28T17:11:28Z (2026-12-29 02:11 KST), not Dec 28 21:00 KST. Submit proof by Dec 28 evening to leave the full 6h objection window so settlement can be recorded Dec 29; goal (submit before Dec 30) unchanged",
-    "createdAtUtc": "2026-12-24T08:46:55.213Z",
-    "acceptTx": "40bafaf398fca74874237d0fe47da1cc877587cdff5d23e092dfabc1b2f0e539",
-    "acceptedAtUtc": "2026-12-24T13:58:19Z",
-    "proofDeadlineUtc": "2026-12-28T17:11:28Z"
+    "contractId": "CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH",
+    "proofDeadlineNote": "duration runs from Daisy accept time; sized so prompt acceptance lands the proof deadline near 2026-12-29 02:11 KST; submit proof on the evening of Dec 28 KST to leave the full 6h objection window, settleable Dec 29 for the video; goal (submit before Dec 30) unchanged",
+    "createdAtUtc": "2026-12-25T02:39:54.920Z"
   }
 }

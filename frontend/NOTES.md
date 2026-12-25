@@ -19,8 +19,8 @@ npm run preview    # serve the built site
 Edit `src/config.ts`:
 
 - `CONTRACT_ID` — currently
-  `CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG`
-  ([explorer](https://stellar.expert/explorer/testnet/contract/CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG));
+  `CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH`
+  ([explorer](https://stellar.expert/explorer/testnet/contract/CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH));
   paste the deployed Soroban contract id (56 chars, starts with `C`) after a redeploy.
   The code always reads it from `src/config.ts`; until a real id is set there the UI runs
   in a clearly-labelled **local simulation mode**: full flow + demo data, `◇` log entries,
@@ -45,7 +45,7 @@ Soroban calls automatically, and every write then shows its hash linked to
    **and** every juror is registered; a failure shows a human-readable error plus a
    **Retry** button that resumes from saved progress in the same pool (raw errors go to
    the transaction log, never into a toast). Accounts + `poolId` persist in
-   `localStorage` (`proof-or-pay-v3`); "Reset demo" wipes them and the next Start demo
+   `localStorage` (`proof-or-pay-v5`); "Reset demo" wipes them and the next Start demo
    generates fresh accounts and a fresh pool. Testnet only — never fund these keys for real.
 2. **Create challenge** — goal, commitment stake (> 0), jury-fee deposit (**minimum 1 XLM, at most the stake and at most 10,000 XLM**, refunded unless a jury convenes and you lose), duration (≤ 365 days), friend/beneficiary address. Calls `create_challenge(..., commit_window_secs=300, reveal_window_secs=300, accept_window_secs=86400, objection_window_secs=600)` (accept window capped at 30 days; objection/commit/reveal windows each 60s–7d, demo objection 600s, demo commit/reveal 300s each). Then the friend must `accept_challenge` (same device button, or invite link `#invite=...` carrying the testnet demo friend identity + proof photo in the fragment) or `decline_challenge` for a full refund. Invite links are payload **v3** and embed the contract id; a link whose contract does not match the current contract (including any pre-v3 link) is refused before import with an expired/invalid-link message.
 3. **Submit proof** — upload a proof photo showing the code (downscaled JPEG in
@@ -98,7 +98,7 @@ outside `#app`, so re-rendering never wipes a toast.
   event delegation. Simulation mode mirrors the same state machine locally so the UI is
   identical in both modes.
 - `src/i18n/` — message catalogs + registry. `en.ts` is the source of truth
-  (553 strings, exports `MessageKey`); `zh.ts` (553 strings) is `Record<MessageKey, string>`
+  (554 strings, exports `MessageKey`); `zh.ts` (554 strings) is `Record<MessageKey, string>`
   so missing translations fail the build; `index.ts` holds the `LOCALES`
   registry, `t(key, params)` with `{name}` interpolation, locale detection
   (saved choice → browser language → English) and persistence
@@ -137,7 +137,7 @@ outside `#app`, so re-rendering never wipes a toast.
   `Reveals(id)` storage entries. Salts stay on the device that committed: only that device can reveal.
   Background reads that started before a write are dropped so they can't erase a salt.
 - **Contract-bound state and invites.** Demo state persists under
-  `proof-or-pay-v3`; invite payload v3 embeds `contract`. A mismatched or
+  `proof-or-pay-v5`; invite payload v3 embeds `contract`. A mismatched or
   pre-v3 invite is refused with an expired/invalid-link message and imports
   nothing.
 - **Simultaneous creates.** Challenge ids come from one global counter, so creates simulated in the same ledger collide

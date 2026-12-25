@@ -38,7 +38,11 @@
 //! (at least [`MIN_BOND`]) and a challenge only draws from its own
 //! pool, so unrelated visitors can never be drawn into — or stall —
 //! someone else's challenge. The demo gives each visitor a private
-//! pool for convenience; production is one public pool.
+//! pool for convenience; production is one public pool. A challenge
+//! can only be created (and accepted) against a pool that could
+//! actually convene a jury right now — at least [`MIN_POOL`] members
+//! and at least [`JURY_SIZE`] eligible (bonded, neither party) — so
+//! an objection can never strand a challenge in a too-small pool.
 //!
 //! Parameter caps (`create_challenge`, violations reject with
 //! `InvalidAmount`): the jury-fee deposit must be at least
@@ -265,6 +269,40 @@ fn verifier_list(env: &Env, pool_id: u64) -> Vec<Address> {
         .persistent()
         .get(&DataKey::VerifierList(pool_id))
         .unwrap_or(Vec::new(env))
+}
+
+/// Reject unless `pool_id` could convene a jury for this pair right
+/// now: at least [`MIN_POOL`] members total and at least
+/// [`JURY_SIZE`] eligible candidates (bonded with stake > 0,
+/// excluding both parties, who can never judge their own case).
+/// Checked at create and accept — before funds move / the clock
+/// starts — so an empty or too-small pool can never accept a
+/// challenge and then strand it when the beneficiary objects.
+fn ensure_pool_can_convene(
+    env: &Env,
+    pool_id: u64,
+    challenger: &Address,
+    beneficiary: &Address,
+) -> Result<(), Error> {
+    let list = verifier_list(env, pool_id);
+    if list.len() < MIN_POOL {
+        return Err(Error::PoolTooSmall);
+    }
+    let mut eligible: u32 = 0;
+    for addr in list.iter() {
+        if addr == *challenger || addr == *beneficiary {
+            continue;
+        }
+        if let Some(v) = load_verifier(env, pool_id, &addr) {
+            if v.stake > 0 {
+                eligible += 1;
+            }
+        }
+    }
+    if eligible < JURY_SIZE {
+        return Err(Error::PoolTooSmall);
+    }
+    Ok(())
 }
 
 /// System-issued daily code, e.g. "K7Q2". Derived from the ledger PRNG;
@@ -609,6 +647,9 @@ impl ProofOrPay {
         {
             return Err(Error::InvalidAmount);
         }
+        // The pool must be able to convene a jury before any funds
+        // lock; otherwise an objection would strand the challenge.
+        ensure_pool_can_convene(&env, pool_id, &challenger, &beneficiary)?;
         token_client(&env).transfer(
             &challenger,
             &env.current_contract_address(),
@@ -675,6 +716,9 @@ impl ProofOrPay {
         if now > ch.accept_deadline {
             return Err(Error::DeadlinePassed);
         }
+        // Re-check at accept: the proof clock only starts against a
+        // pool that can still convene a jury.
+        ensure_pool_can_convene(&env, ch.pool_id, &ch.challenger, &ch.beneficiary)?;
         ch.status = STATUS_ACTIVE;
         ch.deadline = now + ch.duration_secs;
         save_challenge(&env, &ch);
@@ -766,9 +810,7 @@ impl ProofOrPay {
         if env.ledger().timestamp() > ch.proof_at + ch.objection_window_secs {
             return Err(Error::ObjectionWindowClosed);
         }
-        if verifier_list(&env, ch.pool_id).len() < MIN_POOL {
-            return Err(Error::PoolTooSmall);
-        }
+        ensure_pool_can_convene(&env, ch.pool_id, &ch.challenger, &ch.beneficiary)?;
         let jury = draw_jury(
             &env,
             ch.pool_id,

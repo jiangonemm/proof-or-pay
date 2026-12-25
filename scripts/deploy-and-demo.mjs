@@ -18,7 +18,7 @@ const ENV = new URL("../.env", import.meta.url).pathname;
 const record = { network: "testnet", poolId: Number(POOL_ID), txs: {} };
 try {
   const prev = JSON.parse(readFileSync(new URL("../deployments/testnet.json", import.meta.url), "utf8"));
-  if (prev.contractId) record.previousContract = { contractId: prev.contractId, note: "superseded: split commit/reveal deadlines (reveal locked until all commit or commit deadline); previous real case abandoned on this contract", realCase: prev.realCase ?? null };
+  if (prev.contractId) record.previousContract = { contractId: prev.contractId, note: "superseded: empty/insufficient jury pool now rejected at create/accept (PoolTooSmall); previous real case abandoned on this contract, recreated on the new contract", realCase: prev.realCase ?? null };
 } catch {}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -52,6 +52,21 @@ const C = record.contractId;
 // 2. Initialize with native XLM token
 record.txs.initialize = (await sendTx(deployer,
   invoke(C, "initialize", [addr(deployer.publicKey()), addr(NATIVE_TOKEN_ID)]), "initialize")).hash;
+
+// 2b. Empty-pool guard: creating against a pool with no members must
+// reject PoolTooSmall (#9) in simulation, before any funds lock.
+try {
+  await sendTx(challenger, invoke(C, "create_challenge", [
+    addr(challenger.publicKey()), addr(beneficiary.publicKey()), u64(999999), str("empty pool probe"),
+    i128(20n * XLM), i128(2n * XLM), u64(3600), u64(COMMIT_WINDOW_SECS),
+    u64(REVEAL_WINDOW_SECS), u64(3600), u64(3600),
+  ]), "create on empty pool (must be blocked)");
+  throw new Error("empty-pool create unexpectedly succeeded");
+} catch (e) {
+  if (!/PoolTooSmall|#9/.test(String(e))) throw e;
+  record.emptyPoolCreateBlocked = "create_challenge on empty pool 999999 rejected PoolTooSmall (#9) in simulation; no tx sent, no funds locked";
+  console.log("✓ empty-pool create blocked (PoolTooSmall)");
+}
 
 // 3. Register jury pool: AI agent bonds more (weighted draw), humans 20 XLM
 const pool = [{ kp: aiJuror, kind: 1, bond: 80n, label: "AI juror SENTINEL-7" },

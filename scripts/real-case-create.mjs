@@ -34,7 +34,7 @@ if (balBefore < 200) throw new Error("balance too low; top up via friendbot firs
 const goal = "Submit Proof or Pay to Stellar Hacks before Dec 30 — or pay my friend";
 const stakeXlm = 100n;
 const feeXlm = 10n; // jury-fee deposit, 10% of stake (loser pays)
-const deadlineUtc = Date.UTC(2026, 11, 28, 12, 0, 0) / 1000; // 2026-12-28 21:00 KST proof deadline (Lumi timing: settled before Dec 29 video)
+const deadlineUtc = Date.UTC(2026, 11, 28, 17, 11, 0) / 1000; // target 2026-12-29 02:11 KST proof deadline; duration runs from Daisy's accept time, so prompt acceptance lands near the target
 const durationSecs = BigInt(deadlineUtc - Math.floor(Date.now() / 1000));
 // No appeal: one 3-juror round is the final verdict.
 const commitWindowSecs = 43200n;     // jurors get 12h to commit
@@ -73,11 +73,13 @@ record.realCase = {
   commitWindowSecs: Number(commitWindowSecs),
   revealWindowSecs: Number(revealWindowSecs),
   contractId: CONTRACT_ID,
-  proofDeadlineNote: "duration runs from Daisy's accept time; sized so prompt acceptance lands the proof deadline at 2026-12-28 21:00 KST, 6h objection window, settleable Dec 29 for the video; goal (submit before Dec 30) unchanged",
+  proofDeadlineNote: "duration runs from Daisy accept time; sized so prompt acceptance lands the proof deadline near 2026-12-29 02:11 KST; submit proof on the evening of Dec 28 KST to leave the full 6h objection window, settleable Dec 29 for the video; goal (submit before Dec 30) unchanged",
   createdAtUtc: new Date().toISOString(),
 };
 writeFileSync(DEPLOY, JSON.stringify(record, null, 2) + "\n");
+writeFileSync(new URL("../.invite-link.txt", import.meta.url), inviteLink + "\n");
 console.log(JSON.stringify({
   challengeId: Number(id), code: ch.code, createTx: created.hash,
-  balanceBefore: balBefore, balanceAfter: balAfter, inviteLink,
+  balanceBefore: balBefore, balanceAfter: balAfter,
+  inviteLinkFile: ".invite-link.txt (gitignored; hand to Daisy privately, never publish)",
 }, null, 2));

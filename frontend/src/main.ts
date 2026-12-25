@@ -161,7 +161,7 @@ interface State {
 // accounts and idempotency records saved against the old contract must not
 // carry over — a fresh key starts clean instead of resurrecting them.
 // (The language preference keeps its own separate key in i18n/index.ts.)
-const LS_KEY = 'proof-or-pay-v4'; // v4: split commit/reveal deadlines, new contract
+const LS_KEY = 'proof-or-pay-v5'; // v5: empty-pool guard redeploy, new contract
 const statusLabel = (status: number): string => t(`status.${status}` as MessageKey);
 const STATUS_CLASS = ['open', 'proof', 'jury', 'decided', 'settled', 'expired', 'open', 'settled'];
 
@@ -380,6 +380,7 @@ function humanizeError(e: unknown, action: string): string {
   const raw = String(e).toLowerCase();
   if (e instanceof InvokeError && e.ambiguous) return t('err.ambiguous', { action });
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return t('err.offline', { action });
+  if (raw.includes('pooltoosmall') || raw.includes('error(contract, #9)')) return t('err.poolTooSmall', { action });
   if (isInsufficientFeeError(e)) return t('err.networkBusy', { action });
   if (raw.includes('insufficient') || raw.includes('balance') || raw.includes('underfunded')) {
     return t('err.insufficient', { action });
@@ -1753,7 +1754,7 @@ async function autoReveal(ch: Challenge): Promise<void> {
 // ---------------------------------------------------------------------------
 // 30-second replay — real historical testnet transactions, zero chain calls.
 // Data hardcoded from deployments/testnet.json (challenge #1 pass 2-1 with
-// code MFQQ, challenge #2 timeout payout). Judges who don't want to wait
+// code 8WXV, challenge #2 timeout payout). Judges who don't want to wait
 // for Friendbot + registrations can watch the whole loop land, hash by
 // hash, and click through to stellar.expert. It cannot fail: no wallet,
 // no RPC, no simulation — just the receipts.
@@ -1784,33 +1785,33 @@ function replaySteps(): ReplayStep[] {
     ({ label: `${fn} · ${t('replay.juror', { n })}`, hash });
   return [
     step(1, '🔥', 'var(--lime)', [
-      { label: 'create_challenge #1', hash: '475f2dee2d0826acd5172fd809a9573bc80c007749af5261f38fa21c41ca1937' },
-      { label: `accept_challenge #1 (${t('role.friendPlain').toLowerCase()})`, hash: 'a705a871290daba60d7bdf78c2302845d8b16c74c669f8ab9faba91e4ed622b4' },
+      { label: 'create_challenge #1', hash: 'd67070c06c579bf91f8d7d634397415e61d398623c04786a60a6df30750e3abd' },
+      { label: `accept_challenge #1 (${t('role.friendPlain').toLowerCase()})`, hash: '8f0fb6d22edc50055cd7ebb638cb74f4ac833d4407d6eb77276d436563b47f9b' },
     ]),
     step(2, '📸', 'var(--cyan)', [
-      { label: 'submit_proof #1', hash: 'f679e4a1593084633477b5d3a22dd3ff28c7da8eedc59bad34140ae952c06df1' },
+      { label: 'submit_proof #1', hash: '15598b139ed725efbd2a54245de1c8ac177a31895b7b511c5b0f0a9ccc4755a7' },
     ]),
     step(3, '🙋', 'var(--pink)', [
-      { label: 'object_to_proof #1', hash: 'd6a3bd8ce57da84a4a1c0d1b3b148a78cd60e573c545494053098e484ec6686b' },
+      { label: 'object_to_proof #1', hash: '8a1091d6c3bbb6038a828f9a6cbf18e10240796aa9bf1ed21506c722e128b0b7' },
     ]),
     step(4, '🔒', 'var(--paper2)', [
-      jurorTx('commit_vote', 1, '2cd8ed64b606ba7c72a31a246483761c6e595c1daa809c4a12f5038017b596d7'),
-      jurorTx('commit_vote', 2, '64466520c0d1e8c880aac90aa6e583c4409164f5ba256979a15df0ce31eeb727'),
-      jurorTx('commit_vote', 3, 'ae7a53c8d05871f7cf93097f1a97e1f0ff0357d7b4e674d1fc0f0d58347ed9c8'),
+      jurorTx('commit_vote', 1, '3e782396bb88e541caf161e5595052390b0a78743c0f13585b3d83fecc7a141f'),
+      jurorTx('commit_vote', 2, '66c02ea55661afc1fd8700e7de2c04cb40a8083de2fd0179875562f647ed978f'),
+      jurorTx('commit_vote', 3, 'ce92787d8f046fd7294f38f74a7dd793248fed46406ca6f7ffe0f85d7fd3d3d4'),
     ]),
     step(5, '🔓', '#d9d0ff', [
-      jurorTx('reveal_vote', 1, 'f770b07c2bdfadbc006232d3ca16735e22a8820d345cf2ea3e0cd1418bef6ed0'),
-      jurorTx('reveal_vote', 2, 'afb7371d1d51866571270ec1ccdbc72f4cbf076dc9c694d799d5da5df8fd34b4'),
-      jurorTx('reveal_vote', 3, '355bfe20b2baa5ec752cb2ecede8557acc4c43b0741f222de82c2242a58c63e2'),
+      jurorTx('reveal_vote', 1, '44ece2bd04eaf2d8a9a392d34316a9ebdca15447249768129850c755d172f9d7'),
+      jurorTx('reveal_vote', 2, '1a162c34edc649b5c2e5a7374567a2a5f955b7f44397fb0ef72dd9e7898c8387'),
+      jurorTx('reveal_vote', 3, '9f826418215e1ab8e7f6ff21dfc956064b63772107e97c9180cb500b4f1c32c9'),
     ]),
     step(6, '🏁', 'var(--lime)', [
-      { label: 'settle #1', hash: '9607e23763cdd4b02a1ebc2bf56064e608900c07a9f5f612dac89dcbb41cab04' },
+      { label: 'settle #1', hash: '1a2fcac737c44a4f11d5c5104fa516643cf90242a49353620ae6cabb8883e483' },
     ]),
     step(7, '⏰', 'var(--paper2)', [
-      { label: 'create_challenge #2', hash: '3af45f9e9101d134728ce1f4401e95680e8ef1ad7d57c47066b58458b54ef6c7' },
+      { label: 'create_challenge #2', hash: '970973a522b707ed56463ddf28ee36fc68e5fef14c91935b4fb6ef580904fc22' },
     ]),
     step(8, '💸', '#ffb3a3', [
-      { label: 'settle #2', hash: '7aca6e7673c6e85a67b3b64ef0c7aa99ed92eeb6212b59dd125de0c876e11c6d' },
+      { label: 'settle #2', hash: '6e14be5559ac0bc5f937e092454a8568a0a091ff345a8c15edc4e9890324b816' },
     ]),
   ];
 }

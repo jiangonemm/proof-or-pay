@@ -230,9 +230,65 @@ fn wrong_code_rejected() {
 
 #[test]
 fn pool_too_small_blocks_jury() {
+    // Below MIN_POOL the challenge cannot even be created, so no
+    // funds lock and no objection can strand it later.
     let s = setup(4);
+    let before = s.token.balance(&s.challenger);
+    let res = s.client.try_create_challenge(
+        &s.challenger,
+        &s.beneficiary,
+        &POOL,
+        &String::from_str(&s.env, "goal"),
+        &(20 * XLM),
+        &(2 * XLM),
+        &3600,
+        &COMMIT_WINDOW,
+        &REVEAL_WINDOW,
+        &3600,
+        &600,
+    );
+    assert!(res.is_err());
+    assert_eq!(s.token.balance(&s.challenger), before);
+}
+
+#[test]
+fn empty_pool_create_rejected() {
+    // The reproduced audit hole: an empty pool used to accept
+    // create/accept and only fail at objection time.
+    let s = setup(0);
+    let before = s.token.balance(&s.challenger);
+    let res = s.client.try_create_challenge(
+        &s.challenger,
+        &s.beneficiary,
+        &POOL,
+        &String::from_str(&s.env, "goal"),
+        &(20 * XLM),
+        &(2 * XLM),
+        &3600,
+        &COMMIT_WINDOW,
+        &REVEAL_WINDOW,
+        &3600,
+        &600,
+    );
+    assert!(res.is_err());
+    assert_eq!(s.token.balance(&s.challenger), before);
+}
+
+#[test]
+fn pool_with_both_parties_and_three_eligible_can_create() {
+    // Exactly MIN_POOL members, both parties among them: the other
+    // three are exactly a jury, so create/accept/object all work
+    // and neither party is drawn.
+    let s = setup(3);
+    s.client
+        .register_verifier(&s.challenger, &POOL, &(50 * XLM), &KIND_HUMAN);
+    s.client
+        .register_verifier(&s.beneficiary, &POOL, &(50 * XLM), &KIND_HUMAN);
     let id = create_and_prove(&s, 3600);
-    assert!(s.client.try_object_to_proof(&s.beneficiary, &id).is_err());
+    let jury = s.client.object_to_proof(&s.beneficiary, &id);
+    assert_eq!(jury.len(), JURY_SIZE);
+    assert!(!jury.contains(&s.challenger));
+    assert!(!jury.contains(&s.beneficiary));
 }
 
 #[test]
@@ -314,9 +370,22 @@ fn pool_isolation() {
     assert!(s.client.try_get_verifier(&POOL_B, &s.verifiers[0]).is_err());
     assert!(s.client.try_get_verifier(&POOL, &pool_b[0]).is_err());
 
-    // Pool C is below MIN_POOL even though other pools are full.
-    let id_c = create_and_prove_in_pool(&s, POOL_C, 3600, COMMIT_WINDOW);
-    assert!(s.client.try_object_to_proof(&s.beneficiary, &id_c).is_err());
+    // Pool C is below MIN_POOL even though other pools are full:
+    // creating against it is rejected outright.
+    let res_c = s.client.try_create_challenge(
+        &s.challenger,
+        &s.beneficiary,
+        &POOL_C,
+        &String::from_str(&s.env, "goal"),
+        &(20 * XLM),
+        &(2 * XLM),
+        &3600,
+        &COMMIT_WINDOW,
+        &REVEAL_WINDOW,
+        &3600,
+        &600,
+    );
+    assert!(res_c.is_err());
 
     // Pool A challenge draws only pool A members.
     let id_a = create_and_prove(&s, 3600);

@@ -36,12 +36,12 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
    jury pool, and you walk stake → friend accepts → proof photo → objection/default-pass → settle yourself. You can also copy an invite link and act as the friend from another device — no wallet, no signup.
    Budget 1–2 minutes; every step shows its tx hash.
 3. **Verify on-chain** — contract
-   [`CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG`](https://stellar.expert/explorer/testnet/contract/CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG);
+   [`CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH`](https://stellar.expert/explorer/testnet/contract/CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH);
    every demo transaction hash (create / accept / proof / object /
    commit / reveal / settle for each loop below) is recorded in
    [`deployments/testnet.json`](deployments/testnet.json).
-4. **Run the tests** — `cargo test` (24/24 contract unit tests: accept/decline/default-pass/objection
-   loops, loser-pays-jury both ways, pool isolation, split
+4. **Run the tests** — `cargo test` (26/26 contract unit tests: accept/decline/default-pass/objection
+   loops, loser-pays-jury both ways, pool isolation, empty/insufficient-pool create rejection, split
    commit/reveal deadlines with the blindness gate, reveal-deadline
    settlement, copied-commit rejection, party exclusion, parameter caps,
    and final immediately-settleable verdicts) and
@@ -51,37 +51,45 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
 
 ## Live on Stellar testnet
 
-- Contract: [`CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG`](https://stellar.expert/explorer/testnet/contract/CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG)
-  (split commit/reveal deadlines; see "How it works" step 5).
-- Superseded note: the previous contract `CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU` is superseded
-  (its real case #5, code `V8NB`, was abandoned there and re-staked
-  on the current contract as challenge #5, code `T29U`); the contract before that,
-  `CDF4YLMXYUKUR4KZFMYOW5DHTBDHNZQ5ULA2PZDHHXNTTIHLJ2QTXHTA`, is likewise abandoned
-  (its old real case #15 was abandoned there); the pre-redesign v1 contract
-  `CDB2…SURK2` is preserved at git tag `v1-jury-always` with its deployment
-  record in `deployments/testnet-v1-jury-always.json`.
+- Contract: [`CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH`](https://stellar.expert/explorer/testnet/contract/CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH)
+  (split commit/reveal deadlines + empty/insufficient jury-pool guard: create/accept reject `PoolTooSmall` unless the pool has at least 5 members and 3 eligible jurors; see "How it works" steps 1 and 5). Contract instance TTL was extended after redeploy ([extend](https://stellar.expert/explorer/testnet/tx/ec2bbb551794e168e5bd4a82bcfc334cdd9ece46d30dc4ef49d76f32dca17146), live until ledger 6928545).
+- Superseded note: the previous contract `CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG` is superseded
+  (empty/insufficient-pool guard added 2026-12-25; its real case #5,
+  code `T29U`, was abandoned there and re-staked on the current
+  contract as challenge #5, code `3U6F`); before that,
+  `CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU` (real case
+  #5 `V8NB` abandoned) and
+  `CDF4YLMXYUKUR4KZFMYOW5DHTBDHNZQ5ULA2PZDHHXNTTIHLJ2QTXHTA` (old real
+  case #15 abandoned) are likewise superseded; the pre-redesign v1
+  contract `CDB2…SURK2` is preserved at git tag `v1-jury-always` with
+  its deployment record in `deployments/testnet-v1-jury-always.json`.
 - Challenge #1 — friend objected, jury ruled 2–1 PASS, settled
   immediately once all three had revealed, objector paid jury:
-  [create](https://stellar.expert/explorer/testnet/tx/475f2dee2d0826acd5172fd809a9573bc80c007749af5261f38fa21c41ca1937) · [accept](https://stellar.expert/explorer/testnet/tx/a705a871290daba60d7bdf78c2302845d8b16c74c669f8ab9faba91e4ed622b4) · [proof](https://stellar.expert/explorer/testnet/tx/f679e4a1593084633477b5d3a22dd3ff28c7da8eedc59bad34140ae952c06df1) · [object](https://stellar.expert/explorer/testnet/tx/d6a3bd8ce57da84a4a1c0d1b3b148a78cd60e573c545494053098e484ec6686b) ·
-  [commit 1](https://stellar.expert/explorer/testnet/tx/2cd8ed64b606ba7c72a31a246483761c6e595c1daa809c4a12f5038017b596d7) · [commit 2](https://stellar.expert/explorer/testnet/tx/64466520c0d1e8c880aac90aa6e583c4409164f5ba256979a15df0ce31eeb727) · [commit 3](https://stellar.expert/explorer/testnet/tx/ae7a53c8d05871f7cf93097f1a97e1f0ff0357d7b4e674d1fc0f0d58347ed9c8) · [reveal 1](https://stellar.expert/explorer/testnet/tx/f770b07c2bdfadbc006232d3ca16735e22a8820d345cf2ea3e0cd1418bef6ed0) · [reveal 2](https://stellar.expert/explorer/testnet/tx/afb7371d1d51866571270ec1ccdbc72f4cbf076dc9c694d799d5da5df8fd34b4) · [reveal 3](https://stellar.expert/explorer/testnet/tx/355bfe20b2baa5ec752cb2ecede8557acc4c43b0741f222de82c2242a58c63e2) · [settle](https://stellar.expert/explorer/testnet/tx/9607e23763cdd4b02a1ebc2bf56064e608900c07a9f5f612dac89dcbb41cab04)
+  [create](https://stellar.expert/explorer/testnet/tx/d67070c06c579bf91f8d7d634397415e61d398623c04786a60a6df30750e3abd) · [accept](https://stellar.expert/explorer/testnet/tx/8f0fb6d22edc50055cd7ebb638cb74f4ac833d4407d6eb77276d436563b47f9b) · [proof](https://stellar.expert/explorer/testnet/tx/15598b139ed725efbd2a54245de1c8ac177a31895b7b511c5b0f0a9ccc4755a7) · [object](https://stellar.expert/explorer/testnet/tx/8a1091d6c3bbb6038a828f9a6cbf18e10240796aa9bf1ed21506c722e128b0b7) ·
+  [commit 1](https://stellar.expert/explorer/testnet/tx/3e782396bb88e541caf161e5595052390b0a78743c0f13585b3d83fecc7a141f) · [commit 2](https://stellar.expert/explorer/testnet/tx/66c02ea55661afc1fd8700e7de2c04cb40a8083de2fd0179875562f647ed978f) · [commit 3](https://stellar.expert/explorer/testnet/tx/ce92787d8f046fd7294f38f74a7dd793248fed46406ca6f7ffe0f85d7fd3d3d4) · [reveal 1](https://stellar.expert/explorer/testnet/tx/44ece2bd04eaf2d8a9a392d34316a9ebdca15447249768129850c755d172f9d7) · [reveal 2](https://stellar.expert/explorer/testnet/tx/1a162c34edc649b5c2e5a7374567a2a5f955b7f44397fb0ef72dd9e7898c8387) · [reveal 3](https://stellar.expert/explorer/testnet/tx/9f826418215e1ab8e7f6ff21dfc956064b63772107e97c9180cb500b4f1c32c9) · [settle](https://stellar.expert/explorer/testnet/tx/1a2fcac737c44a4f11d5c5104fa516643cf90242a49353620ae6cabb8883e483)
+  (replay code `8WXV`; an early reveal after 1/3 commits was
+  rejected `TooEarly` in simulation, and creating on an empty pool was
+  rejected `PoolTooSmall` in simulation — both recorded in
+  `deployments/testnet.json`, no tx sent for either probe)
 - Challenge #2 — accepted, no proof, timeout auto-payout:
-  [create](https://stellar.expert/explorer/testnet/tx/3af45f9e9101d134728ce1f4401e95680e8ef1ad7d57c47066b58458b54ef6c7) · [accept](https://stellar.expert/explorer/testnet/tx/10a9f7b95747787dbee48e1e04da87e77b77fec8e7e184632c29ca6c82413320) · [settle expired](https://stellar.expert/explorer/testnet/tx/7aca6e7673c6e85a67b3b64ef0c7aa99ed92eeb6212b59dd125de0c876e11c6d)
+  [create](https://stellar.expert/explorer/testnet/tx/970973a522b707ed56463ddf28ee36fc68e5fef14c91935b4fb6ef580904fc22) · [accept](https://stellar.expert/explorer/testnet/tx/7d0d3d907dd20c1f365216c5fa02b0e4b3a4c6e346d830dc04c5ab7b63fa5cb5) · [settle expired](https://stellar.expert/explorer/testnet/tx/6e14be5559ac0bc5f937e092454a8568a0a091ff345a8c15edc4e9890324b816)
 - Challenge #3 — proof in, no objection, **default pass**, full refund:
-  [create](https://stellar.expert/explorer/testnet/tx/d60a0ec586437392b040361803eb96ce0f0e1c0f48fe3b6387489fcca4315d14) · [accept](https://stellar.expert/explorer/testnet/tx/33f21b073b13e02f74314cce72c736eb6af7e1c2a60e214a282b6f0b294b1eac) · [proof](https://stellar.expert/explorer/testnet/tx/af92ff25967aabd37a99972e2bd16c28ded0272d4a07fafd7458f79e83102e8c) · [settle default-pass](https://stellar.expert/explorer/testnet/tx/9ddc2f9dc7cbe5b67e10e7686b9b4b409313574d8a2e196921c2b0e338860bb1)
+  [create](https://stellar.expert/explorer/testnet/tx/e0fa901aa11e781bfa2cfa56499ded04df20cc0aaf4f08a8d988cc96378ba90e) · [accept](https://stellar.expert/explorer/testnet/tx/0584c42886eef05f8ddec3d7dfb51c1e0f71d8cc42c9bc1c7658129f129e5e8f) · [proof](https://stellar.expert/explorer/testnet/tx/85c88541b4f772fe1027d3beed83c24b1ecb31bd55499d9241f99a04e88353f2) · [settle default-pass](https://stellar.expert/explorer/testnet/tx/9d2384203c2a4d90bb0e69c67de86e3197a404e457fd34e3f62bc851edef36b2)
 - Challenge #4 — friend declined, full refund:
-  [create](https://stellar.expert/explorer/testnet/tx/948f0d75af054988dbc3e5f27c16dfe1afa3824e7b5afba6e417e2bf551fda4a) · [decline](https://stellar.expert/explorer/testnet/tx/9b7225f6828f19f661491a55bd38b1481c4ddb02a9fca9ec8aadc3086eadfec9)
-- **Real case, live now — challenge #5** (code `T29U`) on the current
+  [create](https://stellar.expert/explorer/testnet/tx/9b3863c74a879b6d35c7fee63cdd2f41ad0456ced8bdf69bb7c2c0a1dd179cee) · [decline](https://stellar.expert/explorer/testnet/tx/304910e9f2f3e7e073a028b49f63c8ac9b8026ba516c8f8d23d1150323bac1a4)
+- **Real case, live now — challenge #5** (code `3U6F`) on the current
   contract: the builder staked 100 testnet XLM + 10 XLM jury-fee deposit on "Submit Proof or Pay
   to Stellar Hacks before Dec 30 — or pay my friend";
   beneficiary is Daisy (demo identity) via the private invite link.
-  Accept window 24h; proof duration runs from acceptance.
-  Daisy accepted on 2026-12-24 22:58 KST ([accept](https://stellar.expert/explorer/testnet/tx/40bafaf398fca74874237d0fe47da1cc877587cdff5d23e092dfabc1b2f0e539)), so the proof deadline is **2026-12-29 02:11 KST** (2026-12-28T17:11:28Z);
-  objection window 6h, then — if a jury is convened — 12h to commit and
-  12h to reveal (reveal opens as soon as all three jurors have
-  committed, so a prompt jury still settles on Dec 29 for the video,
-  ahead of the Dec 30 submission goal; undisputed, it settles right
-  after the objection window):
-  [create](https://stellar.expert/explorer/testnet/tx/c4d8c30404bb9fc1a194c1410f24de0cfed2ec6b4acfb38c81172635f2611814).
+  Recreated 2026-12-25 after the empty-pool guard redeploy; Daisy
+  re-accepts via the new invite link (accept window 24h). Proof
+  duration runs from acceptance, sized so prompt acceptance lands the
+  proof deadline near **2026-12-29 02:11 KST**; proof is submitted on
+  the evening of Dec 28 KST so the full 6h objection window runs and
+  it can settle Dec 29 for the video (if a jury is convened: 12h to
+  commit, then 12h to reveal, reveal opening as soon as all three
+  jurors have committed):
+  [create](https://stellar.expert/explorer/testnet/tx/806f11b06f6fab9bd0f24308319aa3bcf9308c81ffb9d8aeaea3b68ce3f845b7).
   Testnet funds, real people, real deadline — see
   [`docs/real-case-kit.md`](docs/real-case-kit.md).
 - Every hash for the loops above:
@@ -96,7 +104,11 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
    objection, commit and reveal windows each 60 seconds to 7 days (the
    demo objection window is 600s; demo commit/reveal are 300s each).
    The contract issues a random code. Each challenge belongs to a
-   verifier `pool_id`; pools are isolated on-chain.
+   verifier `pool_id`; pools are isolated on-chain. Creation (and
+   acceptance) rejects with `PoolTooSmall` unless that pool could
+   convene a jury right now — at least 5 members and at least 3
+   eligible (bonded, neither party) — so an objection can never
+   strand a challenge in an empty or too-small pool.
 2. **Friend accepts.** The challenge is inert until the friend accepts
    within the accept window — declining, or never accepting, refunds
    stake + deposit in full. Acceptance starts the proof clock. In the
@@ -184,7 +196,7 @@ cd frontend && npm install && npm run dev
 The UI ships in **English and 中文** (switch in the header; default follows
 the browser language, choice persists in localStorage). All copy lives in
 typed message catalogs — `frontend/src/i18n/en.ts` (source of truth) and
-`frontend/src/i18n/zh.ts`, 553 strings each — so adding a language is one new
+`frontend/src/i18n/zh.ts`, 554 strings each — so adding a language is one new
 catalog file plus one registry line in `frontend/src/i18n/index.ts`
 (see Architecture §3).
 
@@ -268,14 +280,17 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
   - Challenger network cost, undisputed = create + proof + settle.
   - Measured `fee_charged` on testnet deployment transactions (hashes
     recorded in `deployments/testnet.json`): create
-    0.013 XLM, accept 0.0004, proof 0.0013, object 0.0029, commit
-    0.0015–0.0030, reveal 0.0011–0.0026, settle 0.0008–0.0020. So a
-    juror's two transactions cost about 0.003–0.006 XLM against a share
+    0.011–0.012 XLM, accept 0.0007, proof 0.0011–0.0012, object 0.0025, commit
+    0.0012–0.0024, reveal 0.0009–0.0021, settle 0.0008–0.0020. So a
+    juror's two transactions cost about 0.002–0.005 XLM against a share
     of at least `1 XLM / 3` (a unanimous jury splits the minimum
     deposit three ways; a 2–1 majority splits it two ways).
   - The inclusion fee is the variable part: it rises when the network
-    is congested. One transaction on the superseded contract (its
-    real-case create) was charged 30.4 XLM, and the frontend bids up to
+    is congested. On 2026-12-22, at least thirteen transactions sent from the
+    builder's account to earlier contracts were charged between 1.6 and
+    30.4 XLM each (the highest, a `create_challenge`, is
+    [`890386f5…`](https://stellar.expert/explorer/testnet/tx/890386f577e72b50f31de0678020e067b2fa239947b25ef9c27edea2e33174db)),
+    and the frontend bids up to
     2 XLM per transaction when a ledger is full. Economics on mainnet,
     and under sustained congestion, are not measured.
 - **Finality tradeoff (honest).** There is no appeal: one 3-juror round
@@ -288,7 +303,7 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
   them as-is. Bonds cannot be withdrawn yet (no unbond function) —
   testnet demo bonds only.
 - **Frontend state is contract-bound.** Demo state persists under
-  localStorage key `proof-or-pay-v4`; invite links are payload v3 and embed
+  localStorage key `proof-or-pay-v5`; invite links are payload v3 and embed
   the contract id. An invite minted for another contract (including any
   pre-v3 link) is refused with an expired/invalid-link message instead of
   importing a challenge id that means something else on this contract.
@@ -307,7 +322,7 @@ cd scripts && CONTRACT_ID=<contract> CHALLENGE_ID=<id> POOL_ID=<pool> npm run ai
 ## Layout
 
 ```
-contracts/proof-or-pay/   Soroban contract (Rust) + 24 unit tests
+contracts/proof-or-pay/   Soroban contract (Rust) + 26 unit tests
 frontend/                 Vite + TypeScript demo UI (no wallet needed; EN/中文 i18n in src/i18n/)
 scripts/                  deploy-and-demo.mjs, ai-juror.mjs (SENTINEL-7)
 deployments/testnet.json  contract id + every demo tx hash

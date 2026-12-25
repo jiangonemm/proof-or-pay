@@ -8,13 +8,19 @@ rather than hidden.
 
 - Live demo: https://jiangonemm.github.io/proof-or-pay/
 - Contract (Stellar testnet):
-  [`CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG`](https://stellar.expert/explorer/testnet/contract/CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG)
-  (split commit/reveal deadlines, §2.5).
-- Superseded note: the previous contract `CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU` is superseded
-  (its real case #5, code `V8NB`, was abandoned there and re-staked
-  on the current contract as challenge #5, code `T29U`), as is the contract before it,
-  `CDF4YLMXYUKUR4KZFMYOW5DHTBDHNZQ5ULA2PZDHHXNTTIHLJ2QTXHTA` (its old real
-  case #15 was abandoned there); do not use either.
+  [`CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH`](https://stellar.expert/explorer/testnet/contract/CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH)
+  (split commit/reveal deadlines §2.5 + empty/insufficient-pool guard:
+  create/accept reject `PoolTooSmall` unless the pool has ≥5 members
+  and ≥3 eligible jurors; instance TTL extended after redeploy,
+  live until ledger 6928545).
+- Superseded note: the previous contract `CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG` is superseded
+  (empty-pool guard redeploy 2026-12-25; its real case #5, code
+  `T29U`, was abandoned there and re-staked on the current contract
+  as challenge #5, code `3U6F`), as are
+  `CBXZ7CSIBZD4DQMI5IXTJK7K33TNDPWWIKEJIJJTVZ4HF4WG77QMRIAU` (real case
+  #5 `V8NB` abandoned) and
+  `CDF4YLMXYUKUR4KZFMYOW5DHTBDHNZQ5ULA2PZDHHXNTTIHLJ2QTXHTA` (old real
+  case #15 abandoned); do not use any of them.
 - All demo transaction hashes: [`deployments/testnet.json`](../deployments/testnet.json)
 
 ## 1. Concept / positioning
@@ -169,8 +175,8 @@ is final and immediately settleable (see the finality tradeoff in §6).
 The UI is fully localized — **English and Simplified Chinese** today, built
 so a third language is a data change, not a code change:
 
-- `frontend/src/i18n/en.ts` — source-of-truth catalog (553 strings) and the
-  `MessageKey` type. `frontend/src/i18n/zh.ts` (also 553 strings) is typed
+- `frontend/src/i18n/en.ts` — source-of-truth catalog (554 strings) and the
+  `MessageKey` type. `frontend/src/i18n/zh.ts` (also 554 strings) is typed
   `Record<MessageKey, string>`, so a missing or misspelled translation is a
   **compile error**, not a runtime blank.
 - `frontend/src/i18n/index.ts` — the `LOCALES` registry plus `t(key, params)`
@@ -209,7 +215,7 @@ so a third language is a data change, not a code change:
   挑战者 / 朋友 / 陪审员 / 押金 / 证明 / 反对 / 开庭 / 结算.
 
 Frontend state is contract-bound: demo state persists under localStorage
-key `proof-or-pay-v3`, and invite links are payload v3 embedding the
+key `proof-or-pay-v5`, and invite links are payload v3 embedding the
 contract id. An invite whose embedded contract does not match the current
 contract (including any pre-v3 link with no contract field) is refused
 before any identity/challenge import, with an expired/invalid-link
@@ -341,11 +347,11 @@ oversights we are unaware of:
 7. **Juror economics are measured on testnet only.** Majority-juror
    net per dispute = `(loser's fee deposit + 5% slashes) / majority
    jurors − own network fees`. Measured `fee_charged` on testnet
-   deployment transactions: commit 0.0015–0.0030 XLM, reveal 0.0011–0.0026 XLM,
+   deployment transactions: commit 0.0012–0.0024 XLM, reveal 0.0009–0.0021 XLM,
    against a share of at least 1/3 XLM at the 1 XLM minimum deposit
    (unanimous jury; a 2–1 majority shares 1/2 XLM each). The inclusion fee
-   rises under congestion (one create on the superseded contract was
-   charged 30.4 XLM), and mainnet costs are not measured. Undisputed
+   rises under congestion (on 2026-12-22 at least thirteen transactions to earlier
+   contracts were charged 1.6–30.4 XLM each), and mainnet costs are not measured. Undisputed
    proofs, the normal path, cost no jury fee at all. See README, "What
    a challenge costs".
 8. **Parameter validation is capped, not complete.** Enforced: `fee` between
@@ -365,7 +371,7 @@ oversights we are unaware of:
 
 ## 7. Tests & on-chain evidence
 
-### Unit tests (24/24) — `contracts/proof-or-pay/src/test.rs`
+### Unit tests (26/26) — `contracts/proof-or-pay/src/test.rs`
 
 Run with:
 
@@ -385,11 +391,13 @@ the jury (the split-deadline tests shrink commit/reveal to 100s each).
 | `fail_outcome_pays_beneficiary` | 2–1 FAIL; beneficiary receives the 20 XLM stake |
 | `no_proof_by_deadline_auto_pays` | Settle too early reverts; after deadline stake → beneficiary, fee refunded, status `EXPIRED_PAID` |
 | `wrong_code_rejected` | Proof with wrong system code reverts (`BadCode`) |
-| `pool_too_small_blocks_jury` | Pool of 4 < `MIN_POOL` 5 → `object_to_proof` reverts |
+| `pool_too_small_blocks_jury` | Pool of 4 < `MIN_POOL` 5 → `create_challenge` reverts `PoolTooSmall`, no funds lock |
+| `empty_pool_create_rejected` | Empty pool → `create_challenge` reverts `PoolTooSmall`, balance unchanged (the audit-reproduced hole) |
+| `pool_with_both_parties_and_three_eligible_can_create` | Exactly 5 members incl. both parties → create/accept/object work, jury is the other 3 |
 | `bad_reveal_rejected_and_non_juror_blocked` | Revealing opposite vote fails hash check; pool member not drawn cannot commit |
 | `verdict_is_final_and_immediately_settleable` | 0–3 FAIL → `DECIDED`; settle succeeds immediately with no time advance; beneficiary gets stake + objection deposit back; no re-settle, re-objection, or further votes |
 | `decided_pass_settles_immediately_without_waiting` | Unanimous PASS settles in the same ledger time; challenger made whole, objector's deposit pays majority jurors, nobody slashed |
-| `pool_isolation` | Two pools never draw each other's verifiers; undersized pool cannot convene; cross-pool `get_verifier` errors |
+| `pool_isolation` | Two pools never draw each other's verifiers; creating against an undersized pool reverts; cross-pool `get_verifier` errors |
 | `non_reveal_deadline_settles` | 100s commit + 100s reveal: early reveal blocked while a juror is silent; after the commit deadline commits close and reveal opens; settle too early during the reveal window; after the reveal deadline reveals close and the 1 revealed PASS settles, non-voters slashed, stake returned |
 | `split_commit_reveal_deadlines` | `reveal_deadline = commit_deadline + reveal_window`; reveal before all 3 commit reverts (`TooEarly`); once all commit, reveal opens immediately; settle blocked until all reveal, then 2–1 PASS settles at once |
 | `deadline_tie_fails` | Revealed tie at deadline → FAIL |
@@ -442,7 +450,7 @@ erase vote salts.
 
 ### On-chain loops (Stellar testnet)
 
-Contract [`CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG`](https://stellar.expert/explorer/testnet/contract/CDQOG6YJJ3KFPERCARTQU4MGEYFJXKXYLE55WPGIMTWVGS2X7S6ICBEG)
+Contract [`CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH`](https://stellar.expert/explorer/testnet/contract/CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH)
 (pool_id 1 seeded demo pool). Full transaction hashes for every loop
 below are recorded in
 [`deployments/testnet.json`](../deployments/testnet.json) — that file,
@@ -460,14 +468,19 @@ not this document, is the hash source of truth.
 - **Challenge #3 — default pass:** create → accept → proof → no
   objection → settle (full refund, no jury).
 - **Challenge #4 — declined:** create → decline (full refund).
-- **Real case, live — challenge #5** (code `T29U`): 100 testnet
-  XLM + 10 XLM fee deposit, beneficiary Daisy (demo identity); accept
-  window 24h, proof deadline 2026-12-29 02:11 KST after Daisy's 2026-12-24 acceptance (duration
-  runs from acceptance), objection window 6h, commit window 12h,
-  reveal window 12h (reveal opens early once all 3 jurors commit, so a
-  prompt jury settles Dec 29 for the video; undisputed, it settles
-  right after the objection window); goal is to submit before Dec 30.
-  See [`real-case-kit.md`](real-case-kit.md).
+- **Empty-pool probe:** creating on pool 999999 (no members) was
+  rejected `PoolTooSmall` (#9) in simulation before seeding — no tx
+  sent, no funds locked (recorded in `deployments/testnet.json`).
+- **Real case, live — challenge #5** (code `3U6F`): 100 testnet
+  XLM + 10 XLM fee deposit, beneficiary Daisy (demo identity),
+  recreated 2026-12-25 after the empty-pool redeploy; accept window
+  24h, proof duration runs from acceptance sized so prompt
+  acceptance lands the proof deadline near 2026-12-29 02:11 KST
+  (proof submitted Dec 28 evening KST), objection window 6h, commit
+  window 12h, reveal window 12h (reveal opens early once all 3
+  jurors commit, so a prompt jury settles Dec 29 for the video;
+  undisputed, it settles right after the objection window); goal is
+  to submit before Dec 30. See [`real-case-kit.md`](real-case-kit.md).
 
 ## 8. Reviewer checklist
 
