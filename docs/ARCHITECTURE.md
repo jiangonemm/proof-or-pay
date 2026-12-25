@@ -168,15 +168,15 @@ is final and immediately settleable (see the finality tradeoff in §6).
 | Scripts | Node ESM (`scripts/`), `@stellar/stellar-sdk ^17.5.0`: `deploy-and-demo.mjs` (deploy + run on-chain loops), `ai-juror.mjs` (SENTINEL-7 agent juror), `ai-juror-demo.mjs` (challenge #3 driver), `lib.mjs` (shared tx helpers) |
 | Hosting | GitHub Pages from `gh-pages` branch (built `frontend/dist`); frontend changes need a rebuild + push of that branch, no auto-deploy |
 | Backend / database | **None, by architecture decision.** No server and no database are planned. Contract storage on-chain is the single source of truth (challenges, pools, votes, bonds); the browser keeps only demo keys + local UI state (localStorage) and talks to Stellar RPC directly |
-| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (26 tests, §7) + frontend tests `frontend/test/logic.test.mjs` (17 logic tests) and `frontend/test/i18n.test.mjs` (catalog parity), 17 in total, `npm test` |
+| Tests | Soroban testutils unit tests in `contracts/proof-or-pay/src/test.rs` (26 tests, §7) + frontend tests `frontend/test/logic.test.mjs` (18 logic tests) and `frontend/test/i18n.test.mjs` (catalog parity), 17 in total, `npm test` |
 
 ### Internationalization (frontend)
 
 The UI is fully localized — **English and Simplified Chinese** today, built
 so a third language is a data change, not a code change:
 
-- `frontend/src/i18n/en.ts` — source-of-truth catalog (561 strings) and the
-  `MessageKey` type. `frontend/src/i18n/zh.ts` (also 561 strings) is typed
+- `frontend/src/i18n/en.ts` — source-of-truth catalog (564 strings) and the
+  `MessageKey` type. `frontend/src/i18n/zh.ts` (also 564 strings) is typed
   `Record<MessageKey, string>`, so a missing or misspelled translation is a
   **compile error**, not a runtime blank.
 - `frontend/src/i18n/index.ts` — the `LOCALES` registry plus `t(key, params)`
@@ -215,8 +215,13 @@ so a third language is a data change, not a code change:
   挑战者 / 朋友 / 陪审员 / 押金 / 证明 / 反对 / 开庭 / 结算.
 
 Frontend state is contract-bound: demo state persists under localStorage
-key `proof-or-pay-v5`, and invite links are payload v3 embedding the
-contract id. An invite whose embedded contract does not match the current
+key `proof-or-pay-v5`, and invite links name the contract they were
+minted for. Until the friend accepts, the link is the short v4 form —
+`s-<last 8 of contract id>-<challenge id>-<friend demo secret>` — and the
+rest is read from chain, because chat apps cut long links; it carries no
+juror keys, so a jury vote runs on the challenger's device unless the friend
+has opened a long link. Once a proof exists the link is the long v3 payload
+(contract id, demo juror keys, proof photo). An invite whose contract does not match the current
 contract (including any pre-v3 link with no contract field) is refused
 before any identity/challenge import, with an expired/invalid-link
 message — challenge ids from another deployment mean something else (or
@@ -418,7 +423,7 @@ Not covered by unit tests (reviewers: gaps to note): top-up bonding,
 draw-weight distribution.
 
 Frontend logic tests (`cd frontend && npm test`, pure helpers in
-`frontend/src/logic.ts`, 17 tests + i18n parity, 18 in total): settled-FAIL display with zero locally-known
+`frontend/src/logic.ts`, 18 tests + i18n parity, 19 in total): settled-FAIL display with zero locally-known
 votes (never rendered as a no-votes refund), invite secret export guard
 (only the beneficiary friend account's demo secret may enter a link;
 challenger/juror secrets never export, other cases get a secret-free

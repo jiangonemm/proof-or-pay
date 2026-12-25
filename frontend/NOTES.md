@@ -98,7 +98,7 @@ outside `#app`, so re-rendering never wipes a toast.
   event delegation. Simulation mode mirrors the same state machine locally so the UI is
   identical in both modes.
 - `src/i18n/` — message catalogs + registry. `en.ts` is the source of truth
-  (561 strings, exports `MessageKey`); `zh.ts` (561 strings) is `Record<MessageKey, string>`
+  (564 strings, exports `MessageKey`); `zh.ts` (564 strings) is `Record<MessageKey, string>`
   so missing translations fail the build; `index.ts` holds the `LOCALES`
   registry, `t(key, params)` with `{name}` interpolation, locale detection
   (saved choice → browser language → English) and persistence
@@ -137,7 +137,7 @@ outside `#app`, so re-rendering never wipes a toast.
   `Reveals(id)` storage entries. Salts stay on the device that committed: only that device can reveal.
   Background reads that started before a write are dropped so they can't erase a salt.
 - **Contract-bound state and invites.** Demo state persists under
-  `proof-or-pay-v5`; invite payload v3 embeds `contract`. A mismatched or
+  `proof-or-pay-v5`; invite payload v3 embeds `contract`, and the short accept-stage link (v4) its last 8 characters. A mismatched or
   pre-v3 invite is refused with an expired/invalid-link message and imports
   nothing.
 - **Simultaneous creates.** Challenge ids come from one global counter, so creates simulated in the same ledger collide

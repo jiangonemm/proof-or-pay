@@ -82,7 +82,21 @@ export function canExportInviteSecret(
 export function inviteMatchesContract(
   raw: Record<string, unknown>, currentContractId: string,
 ): boolean {
+  if (raw.v === 4) return typeof raw.contractTag === 'string' && raw.contractTag === contractTag(currentContractId);
   return typeof raw.contract === 'string' && raw.contract === currentContractId;
+}
+
+/** Short invites name their contract by the last 8 characters of its id. */
+const contractTag = (contractId: string): string => contractId.slice(-8);
+
+/**
+ * Short invite (v4), for asking the friend to accept: contract tag, challenge
+ * id and the friend's demo secret only — everything else is read from chain.
+ * Short enough that chat apps keep the whole link tappable. No juror keys and
+ * no proof photo; once a proof exists the long v3 link carries those.
+ */
+export function shortInvitePayload(contractId: string, cid: number, secret: string): string {
+  return `s-${contractTag(contractId)}-${cid}-${secret}`;
 }
 
 /**
@@ -99,6 +113,9 @@ export function decodeInviteText(text: string): Record<string, unknown> | null {
     for (const piece of part.trimStart().split(/\s+/)) {
       const run = piece.match(/^[A-Za-z0-9_-]*/)?.[0] ?? '';
       b64 += run;
+      // A Stellar secret is always 56 characters, so a cut short link never matches.
+      const short = b64.match(/^s-([A-Z2-7]{8})-(\d{1,10})-(S[A-Z2-7]{55})$/);
+      if (short) return { v: 4, contractTag: short[1], cid: Number(short[2]), secret: short[3] };
       try {
         const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
         const parsed: unknown = JSON.parse(

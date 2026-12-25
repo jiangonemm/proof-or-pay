@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canExportInviteSecret, clearVoteSelection, decodeInviteText, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
+  canExportInviteSecret, clearVoteSelection, decodeInviteText, shortInvitePayload, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
   INCLUSION_FEE_BIDS, inclusionFeeBid, inviteMatchesContract, isBadSequenceError, isInsufficientFeeError, pendingCreateRecoveryState,
   isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofDeadlineMissed, proofPhotoTooSmall, revealIsOpen, commitIsOpen,
   sanitizeInvite, setVoteSelection, settlementKind,
@@ -214,6 +214,24 @@ test('pasted invite: found in a whole chat message, wrapped or not; cut links ar
   assert.equal(sanitizeInvite(decodeInviteText(link), 'C2'), null);
   for (const bad of ['', 'hello', 'https://example.test/', '#invite=', '#invite=%%%', link.slice(0, 1000), link.slice(0, -10),
     `#invite=${Buffer.from('[1]').toString('base64url')}`, `#invite=${Buffer.from('null').toString('base64url')}`]) {
+    assert.equal(decodeInviteText(bad), null);
+  }
+});
+
+test('short invite: round-trips from a chat message, bound to its contract, cut links refused', () => {
+  const contract = 'CAEBZEHGBT6NRCJI6BJST5QLOGRNY3U47KGVUQEDNZ5F3M5SZWJBT3IH';
+  const secret = `S${'ABCDEFG234567'.repeat(5).slice(0, 55)}`;
+  const link = `https://jiangonemm.github.io/proof-or-pay/#invite=${shortInvitePayload(contract, 123456, secret)}`;
+  assert.ok(link.length < 140, `short link is ${link.length} characters`);
+  const want = { v: 4, contractTag: 'ZWJBT3IH', cid: 123456, secret };
+  for (const text of [link, `帮我看着 ${link} 谢谢`, `${link}。`, link.replace(/(.{60})/, '$1\n')]) {
+    assert.deepEqual(decodeInviteText(text), want);
+  }
+  assert.equal(sanitizeInvite(want, contract).cid, 123456);
+  assert.equal(sanitizeInvite(want, `${contract.slice(0, -1)}A`), null);
+  assert.equal(inviteMatchesContract({ v: 4, cid: 1 }, contract), false);
+  assert.equal(inviteMatchesContract({ v: 3, contractTag: 'ZWJBT3IH' }, contract), false);
+  for (const bad of [link.slice(0, -1), link.slice(0, -30), `${link}A`, link.replace('-123456-', '-x-')]) {
     assert.equal(decodeInviteText(bad), null);
   }
 });

@@ -304,6 +304,7 @@ export const zh: Record<MessageKey, string> = {
   'invite.pitchNew': '<b>邀请朋友：</b>把这条链接发给他——任何设备打开就能用，不用钱包、不用注册，可以接受 / 拒绝 / 反对。',
   'invite.pitchUpdated': '<b>朋友在另一台设备？现在把这条更新后的链接发给他。</b>第一条链接生成时证明还不存在，他打开这条才能看到。',
   'invite.demoKeys': '演示身份：链接里带朋友账户和演示陪审团的测试网演示钥匙；谁拿到链接谁就能以朋友身份操作，只发给朋友本人。',
+  'invite.demoKeysShort': '演示身份：链接里带朋友账户的测试网演示钥匙；谁拿到链接谁就能以朋友身份操作，只发给朋友本人。',
   'invite.noKeys': '这条链接不带任何钥匙——朋友用他自己设备上已有的钥匙操作。',
   'invite.copyNew': '📋 复制邀请链接',
   'invite.copyUpdated': '📋 复制更新后的链接',
@@ -321,6 +322,7 @@ export const zh: Record<MessageKey, string> = {
   'pasteInvite.close': '收起',
   'pasteInvite.missing': '这段文字里没有邀请链接。请复制整条消息，从 https:// 一直到最后。',
   'pasteInvite.unreadable': '这条邀请链接不完整——有些聊天软件点开长链接时会截断。请在聊天里复制整条消息，粘贴到这里。',
+  'pasteInvite.network': '没能从 Stellar 测试网读到这个挑战。检查一下网络，再点“打开邀请”重试。',
 
   // --- jury / voting (status 2) ---
   'jury.title': '陪审团 · 3人裁决就是终审',
@@ -350,6 +352,7 @@ export const zh: Record<MessageKey, string> = {
   'jury.revealLockedBtn': '🔒 揭晓锁定——等所有人提交',
   'jury.revealedCount': '已揭晓。{revealed}/{total} 票已揭晓。',
   'jury.blindSub': '陪审员盲投中——先全部提交，{total} 人都锁定或提交截止后才开放揭晓。切到右上角<b>陪审员视角</b>以任一被抽中的陪审员投票。',
+  'jury.elsewhere': '演示陪审员在挑战者的设备上投票，结果会自动显示在这里。',
   'jury.switchView': '⚖️ 切到陪审员视角',
   'jury.autoCommit': '🤖 演示自动驾驶：让其余陪审员投票（模拟真人 + 规则型 AI）',
   'jury.autoReveal': '🔓 全部揭晓（演示）',
