@@ -85,6 +85,32 @@ export function inviteMatchesContract(
   return typeof raw.contract === 'string' && raw.contract === currentContractId;
 }
 
+/**
+ * Find and decode the invite in a location hash or in a whole pasted chat
+ * message. Chat apps may cut the tappable part of a long link while still
+ * delivering its full text, and may wrap that text over several lines, so
+ * pieces split by whitespace are joined until they decode. Returns null
+ * when no complete invite is found. The result is still untrusted: callers
+ * must pass it through sanitizeInvite().
+ */
+export function decodeInviteText(text: string): Record<string, unknown> | null {
+  for (const part of text.split('#invite=').slice(1)) {
+    let b64 = '';
+    for (const piece of part.trimStart().split(/\s+/)) {
+      const run = piece.match(/^[A-Za-z0-9_-]*/)?.[0] ?? '';
+      b64 += run;
+      try {
+        const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
+        const parsed: unknown = JSON.parse(
+          new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+      } catch { /* incomplete so far — try with the next piece */ }
+      if (run !== piece) break; // other text follows: the link ended here
+    }
+  }
+  return null;
+}
+
 /** Invite payloads are untrusted input — bound every field before use. */
 export function sanitizeInvite(raw: Record<string, unknown>, currentContractId: string): {
   cid: number; contract: string; label: string; poolId?: string; goal: string;

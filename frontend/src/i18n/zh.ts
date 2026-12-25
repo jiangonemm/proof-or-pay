@@ -312,8 +312,15 @@ export const zh: Record<MessageKey, string> = {
   'invite.mismatchToast': '这条邀请和链上的挑战对不上——以链上为准；只有指定的朋友能操作。',
   'invite.welcomeToast': '你是盯着这个承诺的朋友。接受它，或者反对证明——不用钱包。你也可以在下面反手建一个自己的挑战。',
   'invite.loadedToast': '挑战已加载。只有指定的朋友（用他设备上的钥匙）能接受或反对。',
-  'invite.readErrorToast': '这条邀请链接读不出来。',
   'invite.expiredToast': '这条邀请链接已过期——不适用于当前合约。请让朋友重新发一条新链接。',
+  'pasteInvite.open': '📩 收到邀请链接？粘贴到这里',
+  'pasteInvite.label': '把朋友发来的整条消息粘贴到这里',
+  'pasteInvite.placeholder': 'https://…#invite=…',
+  'pasteInvite.submit': '打开邀请',
+  'pasteInvite.opening': '正在打开…',
+  'pasteInvite.close': '收起',
+  'pasteInvite.missing': '这段文字里没有邀请链接。请复制整条消息，从 https:// 一直到最后。',
+  'pasteInvite.unreadable': '这条邀请链接不完整——有些聊天软件点开长链接时会截断。请在聊天里复制整条消息，粘贴到这里。',
 
   // --- jury / voting (status 2) ---
   'jury.title': '陪审团 · 3人裁决就是终审',
