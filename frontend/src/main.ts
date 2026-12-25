@@ -1,7 +1,7 @@
 import './style.css';
 import { LOCALES, getLocale, setLocale, t, type Locale, type MessageKey } from './i18n';
 import {
-  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed, revealIsOpen, commitIsOpen, isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofPhotoTooSmall,
+  MAX_FEE_XLM, canExportInviteSecret, clearVoteSelection, decodeInviteText, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches, inviteMatchesContract, isTerminalStatus, pendingCreateRecoveryState, sanitizeInvite, setVoteSelection, settlementKind, type VoteSelections, isInsufficientFeeError, proofDeadlineMissed, revealIsOpen, commitIsOpen, isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofPhotoTooSmall,
 } from './logic';
 import { Keypair } from '@stellar/stellar-sdk';
 import { CONTRACT_ID, EXPLORER_CONTRACT_URL, GITHUB_URL, isContractDeployed } from './config';
@@ -246,6 +246,10 @@ let pickNextJurorFor = '';
 let pendingPhoto = ''; // data URL chosen/generated for the next proof
 let pendingPhotoFor: number | null = null; // challenge the pending photo belongs to
 let toastTimer: number | undefined;
+// "Paste an invite" box: folded until asked for, forced open when a link fails.
+let pasteInviteOpen = false;
+let pasteInviteText = '';
+let inviteProblem: '' | 'missing' | 'unreadable' | 'expired' = '';
 // Display-only view state (v3 layout): show-more toggles + wallet balance.
 let showAllPool = false;
 let showAllBoard = false;
@@ -1319,13 +1323,24 @@ async function copyInvite(ch: Challenge): Promise<void> {
   render();
 }
 
-/** Opened via #invite=… : import the friend identity + challenge stub. */
-async function importInvite(): Promise<boolean> {
-  const m = location.hash.match(/#invite=([A-Za-z0-9_-]+)/);
-  if (!m) return false;
+/** A link that failed to import opens the paste box, with the reason in it. */
+function showInviteProblem(problem: typeof inviteProblem): void {
+  inviteProblem = problem;
+  pasteInviteOpen = true;
+  render();
+  // On a phone the box sits below the fold; the toast alone fades in seconds.
+  document.getElementById('paste-invite')?.scrollIntoView({ block: 'center' });
+}
+
+/**
+ * Import the friend identity + challenge stub from an invite: the #invite=…
+ * this page was opened with, or a message pasted into the paste box.
+ */
+async function importInvite(source = location.hash): Promise<boolean> {
+  if (!source.includes('#invite=')) return false;
   try {
-    const json = decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/'))));
-    const p = JSON.parse(json) as Record<string, unknown>;
+    const p = decodeInviteText(source);
+    if (!p) throw new Error('no complete invite in the link');
     const clean = sanitizeInvite(p, CONTRACT_ID);
     if (!clean) {
       // A link minted for another contract (or a pre-v3 link with no
@@ -1333,7 +1348,7 @@ async function importInvite(): Promise<boolean> {
       // import nothing: no friend identity, no juror keys, no challenge.
       if (!inviteMatchesContract(p, CONTRACT_ID)) {
         logTx({ label: 'invite import', status: 'err', detail: 'invite link expired: contract mismatch' });
-        toast(t('invite.expiredToast'), true);
+        showInviteProblem('expired');
         return false;
       }
       throw new Error('malformed invite');
@@ -1413,12 +1428,45 @@ async function importInvite(): Promise<boolean> {
       toast(accountByKey(beneficiary) ? t('invite.welcomeToast') : t('invite.loadedToast'));
     }
     history.replaceState(null, '', location.pathname);
+    pasteInviteOpen = false; pasteInviteText = ''; inviteProblem = '';
     return true;
   } catch (e) {
     logTx({ label: 'invite import', status: 'err', detail: String(e) });
-    toast(t('invite.readErrorToast'), true);
+    showInviteProblem('unreadable');
     return false;
   }
+}
+
+async function openPastedInvite(): Promise<void> {
+  if (busy) return;
+  if (!pasteInviteText.includes('#invite=')) { showInviteProblem('missing'); return; }
+  busy = 'invite'; render();
+  let imported = false;
+  try {
+    imported = await importInvite(pasteInviteText);
+  } finally {
+    busy = ''; render();
+  }
+  if (imported) document.getElementById('arena')?.scrollIntoView({ behavior: 'smooth' });
+}
+
+function pasteInviteHtml(): string {
+  if (!pasteInviteOpen) {
+    return `<button class="more-btn" data-action="toggle-paste-invite" aria-expanded="false">${t('pasteInvite.open')}</button>`;
+  }
+  const problem = inviteProblem === 'missing' ? t('pasteInvite.missing')
+    : inviteProblem === 'unreadable' ? t('pasteInvite.unreadable')
+    : inviteProblem === 'expired' ? t('invite.expiredToast') : '';
+  return `<div class="card paste-invite" id="paste-invite">
+    ${problem ? `<p class="paste-problem" role="alert">${problem}</p>` : ''}
+    <label for="pasteInvite">${t('pasteInvite.label')}</label>
+    <textarea id="pasteInvite" data-field="pasteInvite" rows="3" autocapitalize="off" autocomplete="off" spellcheck="false"
+      placeholder="${esc(t('pasteInvite.placeholder'))}" ${busy ? 'disabled' : ''}>${esc(pasteInviteText)}</textarea>
+    <div class="paste-actions">
+      <button class="btn lime" data-action="open-pasted-invite" ${busy ? 'disabled' : ''}>${busy === 'invite'
+        ? `<span class="spin">◌</span> ${t('pasteInvite.opening')}` : t('pasteInvite.submit')}</button>
+      <button class="more-btn" data-action="toggle-paste-invite" aria-expanded="true">${t('pasteInvite.close')}</button>
+    </div></div>`;
 }
 
 class PhotoTooSmallError extends Error {}
@@ -2664,6 +2712,7 @@ function render(): void {
       <button class="btn big" data-action="replay-start">${t('hero.howReplayBtn')}</button>
     </div>
     ${demoReady() ? '' : `<p class="hero-note">${t('hero.setupNote')}</p>`}
+    ${pasteInviteHtml()}
   </section>
 
   <main id="play">
@@ -2738,6 +2787,11 @@ document.addEventListener('click', (ev) => {
         render();
         document.getElementById('replay')?.scrollIntoView({ block: 'nearest' });
         break;
+      case 'toggle-paste-invite':
+        pasteInviteOpen = !pasteInviteOpen; inviteProblem = ''; render();
+        if (pasteInviteOpen) document.getElementById('pasteInvite')?.focus();
+        break;
+      case 'open-pasted-invite': await openPastedInvite(); break;
       case 'toggle-create-more': showCreateMore = !showCreateMore; render(); break;
       case 'toggle-cast-more': showCastMore = !showCastMore; render(); break;
       case 'replay-toggle':
@@ -2893,6 +2947,7 @@ document.addEventListener('input', (ev) => {
     save(); render();
     return;
   }
+  if (field === 'pasteInvite') { pasteInviteText = el.value; return; } // carries keys: never saved with the form
   (form as Record<string, string>)[field] = el.value;
   if (field === 'proofCaption') {
     const ch = activeChallenge();

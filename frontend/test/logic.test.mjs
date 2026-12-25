@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  canExportInviteSecret, clearVoteSelection, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
+  canExportInviteSecret, clearVoteSelection, decodeInviteText, clockCorrectionMsFor, clockSkewProblem, clockSkewSecs, feeCapError, getVoteSelection, idemMatches,
   INCLUSION_FEE_BIDS, inclusionFeeBid, inviteMatchesContract, isBadSequenceError, isInsufficientFeeError, pendingCreateRecoveryState,
   isDeadlinePassedError, MIN_PROOF_PHOTO_PX, proofDeadlineMissed, proofPhotoTooSmall, revealIsOpen, commitIsOpen,
   sanitizeInvite, setVoteSelection, settlementKind,
@@ -198,4 +198,22 @@ test('commit closes after commit deadline (no late vote button)', () => {
   assert.equal(commitIsOpen(d, d), true);
   assert.equal(commitIsOpen(d + 1, d), false);
   assert.equal(commitIsOpen(d + 1, null), true);
+});
+
+test('pasted invite: found in a whole chat message, wrapped or not; cut links are refused', () => {
+  const payload = { v: 3, contract: 'C1', cid: 8, goal: '매일 운동 早睡 🏃', proofPhoto: `data:image/jpeg;base64,${'Ab9+/'.repeat(6000)}` };
+  const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const link = `https://example.test/proof-or-pay/#invite=${b64}`;
+  assert.deepEqual(decodeInviteText(`#invite=${b64}`), payload);
+  assert.deepEqual(decodeInviteText(`帮我看着：\n${link}\n谢谢 thanks`), payload);
+  assert.deepEqual(decodeInviteText(`${link}。谢谢`), payload);
+  assert.deepEqual(decodeInviteText(`https://example.test/#invite=${b64.replace(/(.{40})/g, '$1\n')}`), payload);
+  // a cut copy followed by the full one
+  assert.deepEqual(decodeInviteText(`${link.slice(0, 900)} ${link}`), payload);
+  assert.equal(sanitizeInvite(decodeInviteText(link), 'C1').cid, 8);
+  assert.equal(sanitizeInvite(decodeInviteText(link), 'C2'), null);
+  for (const bad of ['', 'hello', 'https://example.test/', '#invite=', '#invite=%%%', link.slice(0, 1000), link.slice(0, -10),
+    `#invite=${Buffer.from('[1]').toString('base64url')}`, `#invite=${Buffer.from('null').toString('base64url')}`]) {
+    assert.equal(decodeInviteText(bad), null);
+  }
 });
