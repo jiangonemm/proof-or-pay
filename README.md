@@ -14,6 +14,10 @@ objection convenes a randomly drawn jury of bonded humans and AI
 agents voting blind, and **the loser pays the jury**. Flake — submit
 nothing by the deadline — and the stake pays your friend automatically.
 
+**Who it's for:** people trying to keep a small daily promise (post the
+video, go to the gym, skip the sugar) who already have a friend willing
+to hold them to it.
+
 Built for **Stellar Hacks: Full Orbit** (Dec 2026). Testnet only.
 
 **Reviewing the implementation?** See
@@ -93,6 +97,15 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
   [create](https://stellar.expert/explorer/testnet/tx/806f11b06f6fab9bd0f24308319aa3bcf9308c81ffb9d8aeaea3b68ce3f845b7).
   Testnet funds, real people, real deadline — see
   [`docs/real-case-kit.md`](docs/real-case-kit.md).
+- **A friend's run, settled — challenge #12** (code `QRBT`): Tom staked
+  100 testnet XLM on "No sugar today — fridge photo with the code" and
+  submitted a photo of a coffee cup next to the handwritten code. The
+  objection was planned in advance to exercise the jury path, and the
+  three jurors are simulated demo accounts. They ruled 2–1 PASS: the
+  stake and deposit came back, and the objector's deposit plus the
+  minority slash paid the two majority jurors 3.5 XLM each, one of them
+  the rule-based AI juror SENTINEL-7:
+  [create](https://stellar.expert/explorer/testnet/tx/672c9ed8c58298242b5de0a2244841f2c44650ecb96712046045b2e72335b0cb) · [accept](https://stellar.expert/explorer/testnet/tx/7be3bd6fa54fda033230f483fdeb391d30f0c7645d0093fde48b410f2a86469f) · [proof](https://stellar.expert/explorer/testnet/tx/8215425dfcde01a0c0f1e5c6cb1d5703524e679504fd31ec4b53aa6fdcd73c2d) · [object](https://stellar.expert/explorer/testnet/tx/1a525a6a5000c2106286231b23d4cd7ddc9172fcb89114efcb308bfaf0561385) · [settle](https://stellar.expert/explorer/testnet/tx/b172442086694fb70819b4f147119acf04792da1c240508ab5def02611a6054b)
 - Every hash for the loops above:
   [`deployments/testnet.json`](deployments/testnet.json)
 
