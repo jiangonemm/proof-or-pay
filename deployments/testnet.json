@@ -176,7 +176,7 @@
     "dorahacksBuild": "https://dorahacks.io/build/56658",
     "settleTx": "25204662b5333406378187157e821ef792387cc118086abb740a9106e885a00b",
     "settledAtUtc": "2026-12-26T15:06:25Z",
-    "outcome": "default pass: Daisy did not object within the 6h window; 100 XLM stake + 10 XLM jury-fee deposit refunded in full (challenger balance +110 XLM), no jury convened, no jury fee",
+    "outcome": "default pass: Daisy did not object within the 6h window; 100 XLM stake + 10 XLM jury-fee deposit refunded in full (challenger balance +110 XLM), no jury convened, no jury fee"
   },
   "friendCase": {
     "id": 12,
