@@ -67,6 +67,10 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
   case #15 abandoned) are likewise superseded; the pre-redesign v1
   contract `CDB2…SURK2` is preserved at git tag `v1-jury-always` with
   its deployment record in `deployments/testnet-v1-jury-always.json`.
+- Challenges #1 to #4 are scripted demo runs from
+  `scripts/deploy-and-demo.mjs`: one script played the challenger, the
+  friend and the jurors, and the votes in #1 were preset. The
+  transactions are real.
 - Challenge #1 — friend objected, jury ruled 2–1 PASS, settled
   immediately once all three had revealed, objector paid jury:
   [create](https://stellar.expert/explorer/testnet/tx/d67070c06c579bf91f8d7d634397415e61d398623c04786a60a6df30750e3abd) · [accept](https://stellar.expert/explorer/testnet/tx/8f0fb6d22edc50055cd7ebb638cb74f4ac833d4407d6eb77276d436563b47f9b) · [proof](https://stellar.expert/explorer/testnet/tx/15598b139ed725efbd2a54245de1c8ac177a31895b7b511c5b0f0a9ccc4755a7) · [object](https://stellar.expert/explorer/testnet/tx/8a1091d6c3bbb6038a828f9a6cbf18e10240796aa9bf1ed21506c722e128b0b7) ·
@@ -84,7 +88,8 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
 - **Real case, live now — challenge #5** (code `3U6F`) on the current
   contract: the builder staked 100 testnet XLM + 10 XLM jury-fee deposit on "Submit Proof or Pay
   to Stellar Hacks before Dec 30 — or pay my friend";
-  beneficiary is Daisy (demo identity) via the private invite link.
+  beneficiary is Daisy (demo identity) via the private invite link;
+  the builder also holds that demo account's key.
   Recreated 2026-12-25 after the empty-pool guard redeploy; Daisy
   re-accepted on 2026-12-25 11:45 KST
   ([accept](https://stellar.expert/explorer/testnet/tx/dbad7b186aeac2ac2b742723e104606d75256747e2ad32488879b311c5daec30)).
