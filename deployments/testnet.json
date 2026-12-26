@@ -169,5 +169,30 @@
     "createdAtUtc": "2026-12-25T02:39:54.920Z",
     "acceptTx": "dbad7b186aeac2ac2b742723e104606d75256747e2ad32488879b311c5daec30",
     "acceptedAtUtc": "2026-12-25T02:45:14Z"
+  },
+  "friendCase": {
+    "id": 12,
+    "goal": "No sugar today — fridge photo with the code",
+    "stakeXlm": 100,
+    "feeDepositXlm": 6,
+    "challenger": "GAIR56LXG4LRG2J7FTQV3Y5NZBTFKESFBSXRQMXHYHPTKXKB2PKEKK7L",
+    "challengerLabel": "Tom",
+    "beneficiary": "GCPWXS5CKZYLRD4YWDYKFE6NWYATEZK3RKWQQLWDH6OSBKZ4CSOYR3JL",
+    "code": "QRBT",
+    "outcome": "2-1 PASS, settled",
+    "note": "planned objection; simulated demo jury",
+    "txs": {
+      "create": "672c9ed8c58298242b5de0a2244841f2c44650ecb96712046045b2e72335b0cb",
+      "accept": "7be3bd6fa54fda033230f483fdeb391d30f0c7645d0093fde48b410f2a86469f",
+      "proof": "8215425dfcde01a0c0f1e5c6cb1d5703524e679504fd31ec4b53aa6fdcd73c2d",
+      "object": "1a525a6a5000c2106286231b23d4cd7ddc9172fcb89114efcb308bfaf0561385",
+      "commit1": "ee62e7c051825c39b8b28d31303deb5ef5d6a90c77d20c614a42206b21063c21",
+      "commit2": "86edcda30756972d256183ab3e16181a2cf00a2516a5ceb6dde75fbc387cf5c3",
+      "commit3": "b3bb71a99c4fa2034d41428542a22b08d7a202b86261f3bd8659146b19690447",
+      "reveal1": "94613529c241f07e4ca89c38136e20174fedc2c313fae90317de79e85d1bef15",
+      "reveal2": "40337ad684ad032723b64227339eda771ea193c492ef74e8c23b97ecd205266f",
+      "reveal3": "55c07e65a4aae959d456281b965418628a53cd54c9f0c7ef29ef5135b61c8bc9",
+      "settle": "b172442086694fb70819b4f147119acf04792da1c240508ab5def02611a6054b"
+    }
   }
 }

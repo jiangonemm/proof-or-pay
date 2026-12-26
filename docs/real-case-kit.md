@@ -75,7 +75,8 @@ jury is the simulated seed pool, labelled as such).
 Miki and Jerry are backups only if Michael or Tom drops out.
 Recording: each friend gives one screenshot (no face, no screen
 recording needed from them); JIANG records his own screen for the
-create/proof/objection/jury segments. Nothing below has run yet —
+create/proof/objection/jury segments. Cases 1 and 3 have run
+on chain (1 is still open), case 2 has not —
 rows are filled only after a challenge actually happens on chain.
 
 Invite message (Chinese, copy-paste):
@@ -100,7 +101,7 @@ Invite message (English):
 |---|---|---|---|---|---|---|---|---|---|
 | 1 | Daisy (watches JIANG) | Submit Proof or Pay to Stellar Hacks before Dec 30 | 100 | yes (2026-12-25 11:45 KST) | | | | 5 | code `3U6F`, recreated 2026-12-25 |
 | 2 | Michael (watches JIANG) | | | | | | | | not run yet |
-| 3 | Tom (stakes, JIANG watches) | | | | | planned (jury demo) | | | not run yet |
+| 3 | Tom (stakes, JIANG watches) | No sugar today — fridge photo with the code | 100 | yes (2026-12-25 20:00 KST) | yes (2026-12-26 16:42 KST) | yes, planned (jury demo) | 2–1 PASS, settled 2026-12-26 16:47 KST | 12 | code `QRBT`; the photo shows a coffee cup and the handwritten code, not a fridge; simulated jury |
 | — | Miki / Jerry | | | | | | | | backups only |
 
 Rules: real promises only, no fake proofs; record objections honestly;

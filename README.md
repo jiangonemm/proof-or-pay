@@ -14,6 +14,10 @@ objection convenes a randomly drawn jury of bonded humans and AI
 agents voting blind, and **the loser pays the jury**. Flake — submit
 nothing by the deadline — and the stake pays your friend automatically.
 
+**Who it's for:** people trying to keep a small daily promise (post the
+video, go to the gym, skip the sugar) who already have a friend willing
+to hold them to it.
+
 Built for **Stellar Hacks: Full Orbit** (Dec 2026). Testnet only.
 
 **Reviewing the implementation?** See
@@ -63,6 +67,10 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
   case #15 abandoned) are likewise superseded; the pre-redesign v1
   contract `CDB2…SURK2` is preserved at git tag `v1-jury-always` with
   its deployment record in `deployments/testnet-v1-jury-always.json`.
+- Challenges #1 to #4 are scripted demo runs from
+  `scripts/deploy-and-demo.mjs`: one script played the challenger, the
+  friend and the jurors, and the votes in #1 were preset. The
+  transactions are real.
 - Challenge #1 — friend objected, jury ruled 2–1 PASS, settled
   immediately once all three had revealed, objector paid jury:
   [create](https://stellar.expert/explorer/testnet/tx/d67070c06c579bf91f8d7d634397415e61d398623c04786a60a6df30750e3abd) · [accept](https://stellar.expert/explorer/testnet/tx/8f0fb6d22edc50055cd7ebb638cb74f4ac833d4407d6eb77276d436563b47f9b) · [proof](https://stellar.expert/explorer/testnet/tx/15598b139ed725efbd2a54245de1c8ac177a31895b7b511c5b0f0a9ccc4755a7) · [object](https://stellar.expert/explorer/testnet/tx/8a1091d6c3bbb6038a828f9a6cbf18e10240796aa9bf1ed21506c722e128b0b7) ·
@@ -80,7 +88,8 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
 - **Real case, live now — challenge #5** (code `3U6F`) on the current
   contract: the builder staked 100 testnet XLM + 10 XLM jury-fee deposit on "Submit Proof or Pay
   to Stellar Hacks before Dec 30 — or pay my friend";
-  beneficiary is Daisy (demo identity) via the private invite link.
+  beneficiary is Daisy (demo identity) via the private invite link;
+  the builder also holds that demo account's key.
   Recreated 2026-12-25 after the empty-pool guard redeploy; Daisy
   re-accepted on 2026-12-25 11:45 KST
   ([accept](https://stellar.expert/explorer/testnet/tx/dbad7b186aeac2ac2b742723e104606d75256747e2ad32488879b311c5daec30)).
@@ -93,6 +102,15 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
   [create](https://stellar.expert/explorer/testnet/tx/806f11b06f6fab9bd0f24308319aa3bcf9308c81ffb9d8aeaea3b68ce3f845b7).
   Testnet funds, real people, real deadline — see
   [`docs/real-case-kit.md`](docs/real-case-kit.md).
+- **A friend's run, settled — challenge #12** (code `QRBT`): Tom staked
+  100 testnet XLM on "No sugar today — fridge photo with the code" and
+  submitted a photo of a coffee cup next to the handwritten code. The
+  objection was planned in advance to exercise the jury path, and the
+  three jurors are simulated demo accounts. They ruled 2–1 PASS: the
+  stake and deposit came back, and the objector's deposit plus the
+  minority slash paid the two majority jurors 3.5 XLM each, one of them
+  the rule-based AI juror SENTINEL-7:
+  [create](https://stellar.expert/explorer/testnet/tx/672c9ed8c58298242b5de0a2244841f2c44650ecb96712046045b2e72335b0cb) · [accept](https://stellar.expert/explorer/testnet/tx/7be3bd6fa54fda033230f483fdeb391d30f0c7645d0093fde48b410f2a86469f) · [proof](https://stellar.expert/explorer/testnet/tx/8215425dfcde01a0c0f1e5c6cb1d5703524e679504fd31ec4b53aa6fdcd73c2d) · [object](https://stellar.expert/explorer/testnet/tx/1a525a6a5000c2106286231b23d4cd7ddc9172fcb89114efcb308bfaf0561385) · [settle](https://stellar.expert/explorer/testnet/tx/b172442086694fb70819b4f147119acf04792da1c240508ab5def02611a6054b)
 - Every hash for the loops above:
   [`deployments/testnet.json`](deployments/testnet.json)
 
