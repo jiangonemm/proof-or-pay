@@ -85,21 +85,22 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
   [create](https://stellar.expert/explorer/testnet/tx/e0fa901aa11e781bfa2cfa56499ded04df20cc0aaf4f08a8d988cc96378ba90e) · [accept](https://stellar.expert/explorer/testnet/tx/0584c42886eef05f8ddec3d7dfb51c1e0f71d8cc42c9bc1c7658129f129e5e8f) · [proof](https://stellar.expert/explorer/testnet/tx/85c88541b4f772fe1027d3beed83c24b1ecb31bd55499d9241f99a04e88353f2) · [settle default-pass](https://stellar.expert/explorer/testnet/tx/9d2384203c2a4d90bb0e69c67de86e3197a404e457fd34e3f62bc851edef36b2)
 - Challenge #4 — friend declined, full refund:
   [create](https://stellar.expert/explorer/testnet/tx/9b3863c74a879b6d35c7fee63cdd2f41ad0456ced8bdf69bb7c2c0a1dd179cee) · [decline](https://stellar.expert/explorer/testnet/tx/304910e9f2f3e7e073a028b49f63c8ac9b8026ba516c8f8d23d1150323bac1a4)
-- **Real case, live now — challenge #5** (code `3U6F`) on the current
+- **Real case, settled — challenge #5** (code `3U6F`) on the current
   contract: the builder staked 100 testnet XLM + 10 XLM jury-fee deposit on "Submit Proof or Pay
   to Stellar Hacks before Dec 30 — or pay my friend";
   beneficiary is Daisy (demo identity) via the private invite link;
   the builder also holds that demo account's key.
   Recreated 2026-12-25 after the empty-pool guard redeploy; Daisy
-  re-accepted on 2026-12-25 11:45 KST
-  ([accept](https://stellar.expert/explorer/testnet/tx/dbad7b186aeac2ac2b742723e104606d75256747e2ad32488879b311c5daec30)).
-  Proof duration runs from acceptance, so the proof deadline is
-  **2026-12-29 02:16 KST** (2026-12-28T17:16:23Z); proof is submitted on
-  the evening of Dec 28 KST so the full 6h objection window runs and
-  it can settle Dec 29 for the video (if a jury is convened: 12h to
-  commit, then 12h to reveal, reveal opening as soon as all three
-  jurors have committed):
-  [create](https://stellar.expert/explorer/testnet/tx/806f11b06f6fab9bd0f24308319aa3bcf9308c81ffb9d8aeaea3b68ce3f845b7).
+  re-accepted on 2026-12-25 11:45 KST. Proof (the DoraHacks project
+  page, code `3U6F`) was submitted 2026-12-26 18:00 KST; Daisy did
+  not object within the 6h objection window, so it **settled by
+  default pass on 2026-12-27 00:06 KST — the full 110 XLM (stake +
+  jury-fee deposit) refunded, no jury convened, no jury fee**:
+  [create](https://stellar.expert/explorer/testnet/tx/806f11b06f6fab9bd0f24308319aa3bcf9308c81ffb9d8aeaea3b68ce3f845b7) ·
+  [accept](https://stellar.expert/explorer/testnet/tx/dbad7b186aeac2ac2b742723e104606d75256747e2ad32488879b311c5daec30) ·
+  [proof](https://stellar.expert/explorer/testnet/tx/eee4aea5538af52cfad0e55155d6accdcc4d6528bd43e13e9b340028203c7cb0) ·
+  [settle default-pass](https://stellar.expert/explorer/testnet/tx/25204662b5333406378187157e821ef792387cc118086abb740a9106e885a00b).
+  DoraHacks project: https://dorahacks.io/build/56658
   Testnet funds, real people, real deadline — see
   [`docs/real-case-kit.md`](docs/real-case-kit.md).
 - **A friend's run, settled — challenge #12** (code `QRBT`): Tom staked

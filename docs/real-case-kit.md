@@ -1,6 +1,6 @@
 # Real-case kit
 
-Status: **Case 1 live — challenge #5, code `3U6F`** on the current
+Status: **Case 1 settled by default pass — challenge #5, code `3U6F`** (proof 2026-12-26 18:00 KST, no objection in 6h, settled 2026-12-27 00:06 KST, full 110 XLM refunded; proof tx `eee4aea5…c7cb0`, settle tx `25204662…a00b`) on the current
 contract (split commit/reveal deadlines + empty/insufficient-pool
 guard), recreated 2026-12-25 after the guard redeploy — JIANG
 confirmed 100 XLM (testnet friendbot funds, no real money). Contract

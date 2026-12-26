@@ -476,16 +476,15 @@ not this document, is the hash source of truth.
 - **Empty-pool probe:** creating on pool 999999 (no members) was
   rejected `PoolTooSmall` (#9) in simulation before seeding — no tx
   sent, no funds locked (recorded in `deployments/testnet.json`).
-- **Real case, live — challenge #5** (code `3U6F`): 100 testnet
+- **Real case, settled — challenge #5** (code `3U6F`): 100 testnet
   XLM + 10 XLM fee deposit, beneficiary Daisy (demo identity),
   recreated 2026-12-25 after the empty-pool redeploy; Daisy
-  re-accepted 2026-12-25 11:45 KST, so the proof deadline is
-  2026-12-29 02:16 KST
-  (proof submitted Dec 28 evening KST), objection window 6h, commit
-  window 12h, reveal window 12h (reveal opens early once all 3
-  jurors commit, so a prompt jury settles Dec 29 for the video;
-  undisputed, it settles right after the objection window); goal is
-  to submit before Dec 30. See [`real-case-kit.md`](real-case-kit.md).
+  re-accepted 2026-12-25 11:45 KST. Proof submitted 2026-12-26
+  18:00 KST ([proof](https://stellar.expert/explorer/testnet/tx/eee4aea5538af52cfad0e55155d6accdcc4d6528bd43e13e9b340028203c7cb0));
+  no objection within the 6h window, so it settled by default pass
+  2026-12-27 00:06 KST ([settle](https://stellar.expert/explorer/testnet/tx/25204662b5333406378187157e821ef792387cc118086abb740a9106e885a00b)) —
+  full 110 XLM refunded, no jury, no jury fee. DoraHacks project:
+  https://dorahacks.io/build/56658 See [`real-case-kit.md`](real-case-kit.md).
 
 ## 8. Reviewer checklist
 
