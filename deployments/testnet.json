@@ -202,5 +202,24 @@
       "reveal3": "55c07e65a4aae959d456281b965418628a53cd54c9f0c7ef29ef5135b61c8bc9",
       "settle": "b172442086694fb70819b4f147119acf04792da1c240508ab5def02611a6054b"
     }
+  },
+  "friendCase9": {
+    "id": 9,
+    "goal": "Work out today — gym photo proof",
+    "stakeXlm": 100,
+    "feeDepositXlm": 6,
+    "challenger": "GAWJCKJVWNWKIS2LZWJLAJ7X5OL625TKBN5VI7B76HFBPSAYHLVKJ3DB",
+    "challengerLabel": "Michael",
+    "beneficiary": "GD6MFSIAO7P3EDD6DFABPBEOJE34MYU7OUPQZAZMZP352HGDFFJ53WSH",
+    "code": "SMEQ",
+    "outcome": "default pass, settled",
+    "note": "no objection in the 10-minute window; 106 XLM refunded; no jury",
+    "proofPhotoSha256": "e643e57206bf6460c78b2b832f90be617f00dba7c521adf948a125e69439c03d",
+    "txs": {
+      "create": "ead52a0865d2a34f2e96d04b8a2348b861e0a4993fcdb9e6bf73fee540e96c47",
+      "accept": "1454c94def0cae2fd82987a4b19862ac1b62e694baaf2efc7235f403e3bbf714",
+      "proof": "6c74f1967974d2438042d84374e60e58afaf5cef0c70cdbb5e78842fb18a3540",
+      "settle": "8d649b753905da7972d6051da5d96caef240314292a1ea394e5d046516bd7297"
+    }
   }
 }

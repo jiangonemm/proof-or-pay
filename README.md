@@ -103,6 +103,13 @@ walks the full loop (stake → friend accepts → proof photo → objection → 
   DoraHacks project: https://dorahacks.io/build/56658
   Testnet funds, real people, real deadline — see
   [`docs/real-case-kit.md`](docs/real-case-kit.md).
+- **A friend's run, settled — challenge #9** (code `SMEQ`): Michael
+  staked 100 testnet XLM + 6 XLM jury-fee deposit on "Work out today —
+  gym photo proof". The watcher accepted, the proof photo's hash was
+  anchored on 2026-12-25 19:38 KST, nobody objected in the 10-minute
+  window, and it settled by default pass at 19:48 KST: the full
+  106 XLM came back, no jury, no jury fee:
+  [create](https://stellar.expert/explorer/testnet/tx/ead52a0865d2a34f2e96d04b8a2348b861e0a4993fcdb9e6bf73fee540e96c47) · [accept](https://stellar.expert/explorer/testnet/tx/1454c94def0cae2fd82987a4b19862ac1b62e694baaf2efc7235f403e3bbf714) · [proof](https://stellar.expert/explorer/testnet/tx/6c74f1967974d2438042d84374e60e58afaf5cef0c70cdbb5e78842fb18a3540) · [settle](https://stellar.expert/explorer/testnet/tx/8d649b753905da7972d6051da5d96caef240314292a1ea394e5d046516bd7297)
 - **A friend's run, settled — challenge #12** (code `QRBT`): Tom staked
   100 testnet XLM on "No sugar today — fridge photo with the code" and
   submitted a photo of a coffee cup next to the handwritten code. The
