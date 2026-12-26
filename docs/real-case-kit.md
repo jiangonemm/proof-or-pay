@@ -65,7 +65,9 @@ jury is the simulated seed pool, labelled as such).
 2. **Michael watches JIANG** — JIANG creates a second small promise
    (duration 1440 minutes, not the 5-minute demo default), sends
    Michael the invite link; Michael accepts, JIANG submits proof,
-   Michael confirms/screenshots → pass.
+   Michael confirms/screenshots → pass. *What ran instead (#9):*
+   Michael staked on his own promise and was watched; no objection →
+   **default pass**.
 3. **Tom stakes, JIANG watches** — Tom creates his promise and sends
    the invite link back; JIANG accepts, Tom submits proof, JIANG
    **objects** → jury blind-votes (manual vote selection on camera)
@@ -75,8 +77,8 @@ jury is the simulated seed pool, labelled as such).
 Miki and Jerry are backups only if Michael or Tom drops out.
 Recording: each friend gives one screenshot (no face, no screen
 recording needed from them); JIANG records his own screen for the
-create/proof/objection/jury segments. Cases 1 and 3 have run
-on chain (1 is still open), case 2 has not —
+create/proof/objection/jury segments. All three have run
+on chain and are settled —
 rows are filled only after a challenge actually happens on chain.
 
 Invite message (Chinese, copy-paste):
@@ -99,8 +101,8 @@ Invite message (English):
 
 | # | Person (nickname) | Promise | Stake (XLM) | Friend accepted? | Proof submitted? | Objected? | Outcome | Challenge ID | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| 1 | Daisy (watches JIANG) | Submit Proof or Pay to Stellar Hacks before Dec 30 | 100 | yes (2026-12-25 11:45 KST) | | | | 5 | code `3U6F`, recreated 2026-12-25 |
-| 2 | Michael (watches JIANG) | | | | | | | | not run yet |
+| 1 | Daisy (watches JIANG) | Submit Proof or Pay to Stellar Hacks before Dec 30 | 100 | yes (2026-12-25 11:45 KST) | yes (2026-12-26 18:00 KST) | no | default pass, settled 2026-12-27 00:06 KST | 5 | code `3U6F`, recreated 2026-12-25 |
+| 2 | Michael (stakes) | Work out today — gym photo proof | 100 | yes (2026-12-25 15:14 KST) | yes (2026-12-25 19:38 KST) | no | default pass, settled 2026-12-25 19:48 KST | 9 | code `SMEQ`; 10-minute objection window |
 | 3 | Tom (stakes, JIANG watches) | No sugar today — fridge photo with the code | 100 | yes (2026-12-25 20:00 KST) | yes (2026-12-26 16:42 KST) | yes, planned (jury demo) | 2–1 PASS, settled 2026-12-26 16:47 KST | 12 | code `QRBT`; the photo shows a coffee cup and the handwritten code, not a fridge; simulated jury |
 | — | Miki / Jerry | | | | | | | | backups only |
 
